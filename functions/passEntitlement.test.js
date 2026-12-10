@@ -49,7 +49,8 @@ function testPurchaseStacking() {
     durationDays: 30,
     existingLicense: lic7,
     FieldValue: { delete: () => null, serverTimestamp: () => ts(T) },
-    Timestamp: { fromDate: (d) => ts(d.getTime()) }
+    Timestamp: { fromDate: (d) => ts(d.getTime()) },
+    now: new Date(T + 2 * DAY)
   });
   assert.strictEqual(pe.licenseTsMs(payloadB.startsAt), T);
 

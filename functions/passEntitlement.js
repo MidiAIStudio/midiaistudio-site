@@ -97,11 +97,12 @@ function buildPassLicensePayload({
   memo,
   extra = {},
   FieldValue,
-  Timestamp
+  Timestamp,
+  now: nowArg
 }) {
   const pid = String(passProductId || '').trim().toUpperCase();
   const days = passDurationDays(pid, durationDays);
-  const now = new Date();
+  const now = nowArg instanceof Date ? nowArg : new Date();
   const expiresAtDate = computePassExpiresAt(existingLicense, days, now);
   const wasActive =
     existingLicense &&
