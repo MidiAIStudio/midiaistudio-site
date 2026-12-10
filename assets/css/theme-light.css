@@ -3946,17 +3946,6 @@ html[data-theme='light'] .purchase-trial-cta[data-purchase-trial='login']:hover 
     0 5px 14px rgba(8, 145, 178, 0.22) !important;
 }
 
-html[data-theme='light'] .purchase-bank-mini {
-  background: var(--raised-card-bg) !important;
-  border-color: var(--raised-card-border) !important;
-  box-shadow: var(--raised-card-shadow) !important;
-  color: var(--ink-soft) !important;
-}
-
-html[data-theme='light'] .purchase-bank-mini summary {
-  color: var(--heading) !important;
-}
-
 html[data-theme='light'] .purchase-bank-grid div {
   background: #f7f9fc !important;
   border-color: rgba(36, 52, 78, 0.1) !important;
@@ -3972,6 +3961,23 @@ html[data-theme='light'] .purchase-bank-grid strong {
 
 html[data-theme='light'] .purchase-bank-note {
   color: var(--muted) !important;
+}
+
+html[data-theme='light'] .purchase-bank-form input {
+  background: #fff !important;
+  border-color: rgba(36, 52, 78, 0.14) !important;
+  color: var(--heading) !important;
+}
+
+html[data-theme='light'] .purchase-bank-btn {
+  background: #eef3f8 !important;
+  border-color: rgba(36, 52, 78, 0.14) !important;
+  color: var(--heading) !important;
+}
+
+html[data-theme='light'] .purchase-bank-btn-hint {
+  color: var(--muted) !important;
+  opacity: 1 !important;
 }
 
 /* ——— Product feature points (light) ——— */

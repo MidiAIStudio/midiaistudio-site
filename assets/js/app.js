@@ -2487,17 +2487,13 @@ function ensurePurchaseModal(){
       if(kakaoPayInFlight) return;
       window.midiaiKakaoPay && window.midiaiKakaoPay();
     } else if(kind === 'bank'){
-      closePurchaseConfirmModal();
-      updateBankTransferAmount();
-      const panel = $('bankTransferNotice');
-      if(panel && bankTransferCanApplyNow()){
-        panel.classList.remove('hidden');
-        panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        $('bankTransferDepositor')?.focus();
-      } else {
-        const banner = $('bankTransferBanner');
-        banner?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }
+      showPurchaseBankTransferView();
+    } else if(kind === 'bank-back'){
+      openPurchaseConfirmModal().catch(console.error);
+    } else if(kind === 'bank-copy'){
+      copyBankTransferAccountNumber().catch(console.error);
+    } else if(kind === 'bank-submit'){
+      submitBankTransferRequest().catch(console.error);
     }
   });
   document.body.appendChild(wrap);
@@ -2638,13 +2634,16 @@ async function openPurchaseConfirmModal(){
         <span class="kakao-mark">pay</span><strong>${esc(payLabel)}</strong>
       </button>`
     : '';
-  const bankReady = purchaseUsesKakao() && bankTransferEnabledForSelectedProduct();
+  const bankReady = bankTransferCanApplyNow();
   const bankPayHtml = bankReady
-    ? `<button type="button" class="secondary purchase-bank-btn" data-purchase-modal="bank">계좌이체로 구매</button>`
+    ? `<button type="button" class="secondary purchase-bank-btn" data-purchase-modal="bank">
+        <strong>계좌이체</strong>
+        <span class="purchase-bank-btn-hint">입금 확인 후 지급</span>
+      </button>`
     : '';
   const methodHint = purchaseUsesKakao()
     ? (bankReady
-      ? `<p class="purchase-modal-methods">결제 수단: <b>카카오페이</b> · <b>카드</b> · <b>공식 계좌이체</b></p>`
+      ? `<p class="purchase-modal-methods">결제 수단: <b>카카오페이</b> · <b>카드</b> · <b>계좌이체</b></p>`
       : `<p class="purchase-modal-methods">결제 수단: <b>카카오페이</b> · <b>카드</b></p>`)
     : '';
   const paypalPane = paypalCheckout
@@ -2865,99 +2864,174 @@ function bankTransferCanApplyNow(){
   );
 }
 
-function fillBankTransferAccountFields(cfg){
-  const bank = cfg?.bankName || '-';
-  const account = cfg?.accountNumber || '-';
-  const holder = cfg?.accountHolder || '-';
-  const copy = cfg?.userCopyKo || '';
-  if($('bankTransferBankName')) $('bankTransferBankName').textContent = bank;
-  if($('bankTransferAccountNumber')) $('bankTransferAccountNumber').textContent = account;
-  if($('bankTransferAccountHolder')) $('bankTransferAccountHolder').textContent = holder;
-  if($('bankTransferUserCopy')) $('bankTransferUserCopy').textContent = copy;
-  if($('bankTransferBannerBank')) $('bankTransferBannerBank').textContent = bank;
-  if($('bankTransferBannerAccount')) $('bankTransferBannerAccount').textContent = account;
-  if($('bankTransferBannerHolder')) $('bankTransferBannerHolder').textContent = holder;
-  if($('bankTransferBannerCopy')) $('bankTransferBannerCopy').textContent =
-    copy || '공식 계좌이체로 구매할 수 있습니다.';
+function bankTransferProductSummary(){
+  const ctx = purchaseCheckout();
+  const pass = isPassCheckout() ? selectedPassPack() : null;
+  if(pass){
+    const list = Number(pass.listPriceKrw || pass.krw || 0);
+    const sale = Number(pass.effectivePrice != null ? pass.effectivePrice : pass.krw || 0);
+    const discountPct = Number(pass.discountPercent || 0);
+    const discounted = discountPct > 0 && sale < list;
+    return {
+      productName: pass.nameKo || pass.name || selectedPurchaseId || '',
+      amountText: formatKrw(sale),
+      listText: formatKrw(list),
+      discountPct,
+      discounted
+    };
+  }
+  const productName = ctx.name || selectedPurchaseId || '';
+  const amountText = ctx.displaySale || purchaseDisplayPrice();
+  const listText = ctx.displayList || '';
+  const discountPct = Number(ctx.discount || 0);
+  const discounted = discountPct > 0 && !!listText && listText !== amountText;
+  return { productName, amountText, listText, discountPct, discounted };
 }
 
-function updateBankTransferAmount(){
-  const labelEl = $('bankTransferAmountLabel');
-  const amountEl = $('bankTransferAmount');
-  const banner = $('bankTransferBanner');
-  const panel = $('bankTransferNotice');
-  const form = $('bankTransferForm');
-  const hint = $('bankTransferBannerHint');
-  const productLabel = $('bankTransferProductName');
-  const cfg = bankTransferPublicConfig;
-  const onKoPurchase = isPurchasePage && isKoreanCheckout();
-  const featureOn = onKoPurchase && bankTransferFeatureReady();
-  const canApply = bankTransferCanApplyNow();
-
-  if(banner) banner.classList.toggle('hidden', !featureOn);
-  if(panel) panel.classList.toggle('hidden', !canApply);
-  if(form) form.classList.toggle('hidden', !canApply);
-
-  if(!featureOn){
-    if(hint) hint.textContent = '';
+function showPurchaseBankTransferView(){
+  ensurePurchaseModal();
+  const body = $('purchaseModalBody');
+  if(!body) return;
+  if(!bankTransferCanApplyNow()){
+    openPurchaseConfirmModal().catch(console.error);
     return;
   }
-  fillBankTransferAccountFields(cfg);
+  const cfg = bankTransferPublicConfig || {};
+  const { productName, amountText, listText, discountPct, discounted } = bankTransferProductSummary();
+  const userCopy = String(cfg.userCopyKo || '').trim()
+    || '안내된 금액을 정확히 입금해 주세요. 입금 확인 후 관리자가 이용권을 지급합니다. 신청만으로 즉시 지급되지 않습니다.';
+  const amountLabel = discounted ? '입금 금액(할인)' : '입금 금액';
+  const discountRow = discounted
+    ? `<div><span>정가</span><strong>${esc(listText)}</strong></div>
+       <div><span>할인</span><strong>${esc(String(discountPct))}%</strong></div>`
+    : '';
+  body.innerHTML = `<h3 id="purchaseModalTitle">계좌이체 신청</h3>
+    <p class="purchase-bank-note">${esc(userCopy)}</p>
+    <div class="purchase-bank-grid purchase-modal-bank-grid">
+      <div><span>상품</span><strong id="bankTransferProductName">${esc(productName)}</strong></div>
+      ${discountRow}
+      <div><span id="bankTransferAmountLabel">${esc(amountLabel)}</span><strong id="bankTransferAmount">${esc(amountText)}</strong></div>
+      <div><span>은행</span><strong id="bankTransferBankName">${esc(cfg.bankName || '-')}</strong></div>
+      <div>
+        <span>계좌</span>
+        <strong id="bankTransferAccountNumber">${esc(cfg.accountNumber || '-')}</strong>
+        <button type="button" class="ghost mini-btn" data-purchase-modal="bank-copy" id="bankTransferCopyBtn">복사</button>
+      </div>
+      <div><span>예금주</span><strong id="bankTransferAccountHolder">${esc(cfg.accountHolder || '-')}</strong></div>
+    </div>
+    <div id="bankTransferForm" class="purchase-bank-form">
+      <label>입금자명 <input id="bankTransferDepositor" type="text" maxlength="80" autocomplete="name"></label>
+      <label>입금 일시 <input id="bankTransferDepositAt" type="datetime-local"></label>
+      <p class="muted small">금액을 정확히 입금한 뒤 요청해 주세요. 관리자 확인 후 이용권이 지급됩니다.</p>
+      <p id="bankTransferFormMsg" class="form-msg" aria-live="polite"></p>
+    </div>
+    <div class="purchase-modal-actions purchase-modal-bank-actions">
+      <button type="button" class="ghost" data-purchase-modal="bank-back">결제 수단으로</button>
+      <button type="button" class="primary" data-purchase-modal="bank-submit" id="bankTransferSubmitBtn">입금 확인 요청</button>
+    </div>`;
+  $('bankTransferDepositor')?.focus();
+}
 
-  if(purchaseActionsLocked()){
-    if(hint) hint.textContent = 'Lifetime 보유 중에는 이용권 계좌이체 신청이 필요하지 않습니다. 크레딧은 카드·카카오페이로 충전하세요.';
-  } else if(isPointCheckout()){
-    if(hint) hint.textContent = '크레딧 충전은 계좌이체 대상이 아닙니다. 이용권·라이선스 상품을 선택하면 신청할 수 있습니다.';
-  } else if(!bankTransferEnabledForSelectedProduct()){
-    if(hint) hint.textContent = '선택한 상품은 계좌이체 허용 목록에 없습니다. 다른 이용권을 선택하거나 카카오페이로 결제해 주세요.';
-  } else if(!currentUser){
-    if(hint) hint.textContent = '계좌이체 신청은 Google 로그인 후 구매하기에서 진행할 수 있습니다.';
-  } else {
-    if(hint) hint.textContent = '구매하기에서 카카오페이·카드 또는 계좌이체를 선택할 수 있습니다.';
-  }
+/** Soft no-op kept for existing call sites — bank UI is modal-only. */
+function updateBankTransferAmount(){
+  const modalOpen = $('purchaseConfirmModal') && !$('purchaseConfirmModal').classList.contains('hidden');
+  const bankForm = $('bankTransferForm');
+  if(!(modalOpen && bankForm && bankTransferCanApplyNow())) return;
+  const { productName, amountText, discounted } = bankTransferProductSummary();
+  const labelEl = $('bankTransferAmountLabel');
+  const amountEl = $('bankTransferAmount');
+  const productLabel = $('bankTransferProductName');
+  if(labelEl) labelEl.textContent = discounted ? '입금 금액(할인)' : '입금 금액';
+  if(amountEl) amountEl.textContent = amountText;
+  if(productLabel) productLabel.textContent = productName;
+}
 
-  if(!canApply) return;
-  const ctx = purchaseCheckout();
-  const discountOn = isDiscountCampaignActive();
-  if(labelEl) labelEl.textContent = discountOn ? '입금 금액(할인)' : '입금 금액';
-  if(amountEl) amountEl.textContent = ctx.displaySale || purchaseDisplayPrice();
-  if(productLabel){
-    const pass = selectedPassPack();
-    const name = pass?.nameKo || pass?.name || ctx.name || selectedPurchaseId || '';
-    productLabel.textContent = name;
+async function copyBankTransferAccountNumber(){
+  const text = String($('bankTransferAccountNumber')?.textContent || '').trim();
+  const msg = $('bankTransferFormMsg');
+  if(!text || text === '-') return;
+  try{
+    await navigator.clipboard.writeText(text);
+    if(msg){ msg.textContent = '계좌번호가 복사되었습니다.'; msg.style.color = '#8ff3c5'; }
+  }catch{
+    if(msg){ msg.textContent = '복사에 실패했습니다. 계좌번호를 직접 선택해 주세요.'; msg.style.color = '#ff9aac'; }
   }
 }
 
 function bindBankTransferPurchaseUi(){
   if(!isPurchasePage || document.body.dataset.bankTransferBound === '1') return;
   document.body.dataset.bankTransferBound = '1';
-  const copyAccount = async ()=>{
-    const text = String($('bankTransferAccountNumber')?.textContent || $('bankTransferBannerAccount')?.textContent || '').trim();
-    if(!text || text === '-') return;
+  loadBankTransferPublicConfig().catch(()=>{});
+  // Local/browser QA only (?bankQa=1 / #bankQa=1 / localStorage midiai_bank_qa=1).
+  // Does not grant licenses or call payment charge APIs.
+  const bankQaOn = (()=>{
     try{
-      await navigator.clipboard.writeText(text);
-      const msg = $('bankTransferFormMsg');
-      if(msg){ msg.textContent = '계좌번호가 복사되었습니다.'; msg.style.color = '#8ff3c5'; }
-      const bannerMsg = $('bankTransferBannerMsg');
-      if(bannerMsg){ bannerMsg.textContent = '계좌번호가 복사되었습니다.'; }
-    }catch{
-      const msg = $('bankTransferFormMsg');
-      if(msg){ msg.textContent = '복사에 실패했습니다. 계좌번호를 직접 선택해 주세요.'; msg.style.color = '#ff9aac'; }
-    }
-  };
-  $('bankTransferCopyBtn')?.addEventListener('click', () => copyAccount().catch(console.error));
-  $('bankTransferBannerCopyBtn')?.addEventListener('click', () => copyAccount().catch(console.error));
-  $('bankTransferSubmitBtn')?.addEventListener('click', ()=>submitBankTransferRequest().catch(console.error));
-  $('bankTransferBannerApply')?.addEventListener('click', ()=>{
-    const panel = $('bankTransferNotice');
-    if(panel && bankTransferCanApplyNow()){
-      panel.classList.remove('hidden');
-      panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    } else {
-      openPurchaseConfirmModal();
-    }
-  });
-  loadBankTransferPublicConfig().then(()=>updateBankTransferAmount()).catch(()=>{});
+      return (
+        /(?:\?|&)bankQa=1(?:&|$)/.test(location.search || '')
+        || /(?:^|[&#])bankQa=1(?:&|$)/.test(location.hash || '')
+        || localStorage.getItem('midiai_bank_qa') === '1'
+      );
+    }catch(_){ return false; }
+  })();
+  if(bankQaOn){
+    window.__midiaiBankQa = {
+      mockEligibleUser(email = 'qa-bank@example.com'){
+        currentUser = { uid: 'qa_bank_uid', email, displayName: 'QA Bank' };
+        currentLicenseLifetime = false;
+        authStateResolved = true;
+        return true;
+      },
+      mockLifetimeLocked(){
+        currentUser = { uid: 'qa_life_uid', email: 'qa-life@example.com', displayName: 'QA Life' };
+        currentLicenseLifetime = true;
+        authStateResolved = true;
+        applyPurchaseModeUi();
+        return true;
+      },
+      async forceBankConfig(patch = {}){
+        await loadBankTransferPublicConfig();
+        bankTransferPublicConfig = {
+          ...(bankTransferPublicConfig || {}),
+          enabled: true,
+          bankName: '카카오뱅크',
+          accountNumber: '0000-00-0000000',
+          accountHolder: 'QA',
+          userCopyKo: 'QA 계좌이체 안내',
+          allowedProductIds: ['PASS_30D', 'PASS_90D', 'LIFETIME'],
+          allowCreditProducts: false,
+          ...patch
+        };
+        bankTransferConfigLoaded = true;
+        return bankTransferPublicConfig;
+      },
+      disableBank(){
+        if(!bankTransferPublicConfig) bankTransferPublicConfig = {};
+        bankTransferPublicConfig.enabled = false;
+        bankTransferConfigLoaded = true;
+        return bankTransferPublicConfig;
+      },
+      openModal: () => openPurchaseConfirmModal(),
+      showBank: () => showPurchaseBankTransferView()
+    };
+  }
+}
+
+function renderBankTransferSuccess(result){
+  const body = $('purchaseModalBody');
+  if(!body) return;
+  const requestId = result?.requestId || result?.orderId || '';
+  const ticketId = result?.ticketId || '';
+  const ticketHref = ticketId
+    ? `./my-tickets.html?open=${encodeURIComponent(ticketId)}`
+    : './my-tickets.html';
+  body.innerHTML = `<h3 id="purchaseModalTitle">계좌이체 신청 접수</h3>
+    <p class="purchase-modal-lead">입금 확인 요청이 접수되었습니다. 관리자 확인 후 이용권이 지급됩니다. 신청만으로 즉시 지급되지 않습니다.</p>
+    ${requestId ? `<p class="purchase-modal-lead">신청 ID: <strong>${esc(requestId)}</strong></p>` : ''}
+    <div class="purchase-modal-actions">
+      <a class="secondary" href="${esc(ticketHref)}">1:1 문의 확인</a>
+      <a class="ghost" href="./account.html">구매 내역</a>
+      <button type="button" class="primary" data-purchase-modal="close">닫기</button>
+    </div>`;
 }
 
 async function submitBankTransferRequest(){
@@ -2967,7 +3041,7 @@ async function submitBankTransferRequest(){
     $('loginBtn')?.click();
     return;
   }
-  if(!bankTransferEnabledForSelectedProduct()){
+  if(!bankTransferCanApplyNow()){
     const msg = $('bankTransferFormMsg');
     if(msg){ msg.textContent = '계좌이체를 사용할 수 없습니다.'; msg.style.color = '#ff9aac'; }
     return;
@@ -2993,13 +3067,7 @@ async function submitBankTransferRequest(){
     if(!result?.ok && !result?.requestId){
       throw new Error(result?.message || '신청에 실패했습니다.');
     }
-    if(msg){
-      msg.textContent = `신청이 접수되었습니다. (ID: ${result.requestId || result.orderId || ''})`;
-      msg.style.color = '#8ff3c5';
-    }
-    if(result.ticketId){
-      setTimeout(()=>{ location.href = `./my-tickets.html?open=${encodeURIComponent(result.ticketId)}`; }, 700);
-    }
+    renderBankTransferSuccess(result);
   }catch(err){
     if(msg){ msg.textContent = err.message || '신청에 실패했습니다.'; msg.style.color = '#ff9aac'; }
   }finally{

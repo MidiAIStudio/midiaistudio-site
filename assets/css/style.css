@@ -3378,14 +3378,10 @@ body.topnav-layout #mainNav.top-nav .top-nav-item.active .top-nav-item-copy b{co
 .purchase-side{display:grid;gap:12px}
 .purchase-side-card{padding:16px 18px!important;border-radius:20px!important}
 .purchase-side-card h3{margin:0 0 10px!important;font-size:16px!important;letter-spacing:-.02em}
-.purchase-bank-banner{margin:0 0 22px;padding:16px 18px;border-radius:16px;border:1px solid rgba(56,189,248,.28);background:linear-gradient(135deg,rgba(14,28,48,.92),rgba(18,24,42,.88));color:#e8eefc}
-.purchase-bank-banner-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px}
-.purchase-bank-banner-head strong{font-size:15px;font-weight:800;letter-spacing:.01em}
-.purchase-bank-account-line{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0 8px;font-size:14px;font-weight:700;color:#f4f7ff}
-.purchase-bank-panel{margin:0 0 36px;padding:16px 18px;border-radius:16px;border:1px solid rgba(255,255,255,.12);background:rgba(8,12,24,.55);color:#c9d4ee}
-.purchase-bank-panel-title{margin:0 0 10px;font-size:16px;font-weight:800;color:#eef2ff}
 .purchase-modal-methods{margin:0 0 8px;font-size:13px;color:var(--muted)}
 .purchase-modal-methods b{color:#eef2ff;font-weight:800}
+.purchase-modal-bank-grid{margin:12px 0 4px}
+.purchase-modal-bank-actions{justify-content:space-between}
 .purchase-bank-grid{display:grid;gap:8px;margin-bottom:10px}
 .purchase-bank-grid div{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 13px;border-radius:12px;background:rgba(0,0,0,.18);border:1px solid rgba(255,255,255,.08)}
 .purchase-bank-grid span{color:var(--muted);font-size:12px;font-weight:700;white-space:nowrap}
@@ -3521,7 +3517,23 @@ body.is-lifetime-owned .purchase-layout,
 .purchase-bank-form label{display:grid;gap:6px;font-size:12px;color:var(--muted)}
 .purchase-bank-form input{width:100%;padding:10px 12px;border-radius:10px;border:1px solid rgba(255,255,255,.12);background:rgba(0,0,0,.22);color:#eef2ff}
 .purchase-bank-form .primary{justify-self:start}
-.purchase-bank-btn{width:100%}
+.purchase-bank-btn{
+  flex:1;
+  min-height:48px;
+  height:auto;
+  width:auto;
+  display:inline-flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:center;
+  gap:2px;
+  padding:8px 14px;
+  border-radius:12px;
+  font:inherit;
+  line-height:1.2
+}
+.purchase-bank-btn strong{font-size:15px;font-weight:800}
+.purchase-bank-btn-hint{font-size:11px;font-weight:600;opacity:.82}
 .admin-bank-product-list{display:grid;gap:8px;margin:8px 0;padding:10px 12px;border-radius:12px;border:1px solid rgba(255,255,255,.1);background:rgba(0,0,0,.18);max-height:260px;overflow:auto}
 .admin-bank-product-row{display:flex;gap:10px;align-items:flex-start;font-size:13px;color:#dce6ff}
 .admin-bank-product-row code{font-size:11px;opacity:.85}
@@ -3546,11 +3558,12 @@ body.is-lifetime-owned .purchase-layout,
 .purchase-modal-paypal-amount{margin:0 0 6px;font-size:22px;font-weight:800;letter-spacing:-.03em}
 .purchase-modal-fx-note{margin:0 0 10px;color:var(--muted);font-size:12px;line-height:1.45}
 .purchase-modal-actions{display:flex;gap:10px;justify-content:flex-end;align-items:center;flex-wrap:wrap;margin-top:16px}
-.purchase-modal-actions .ghost,.purchase-modal-actions .primary,.purchase-modal-actions a{min-height:44px;height:44px;display:inline-flex;align-items:center;justify-content:center;padding:0 14px;border-radius:12px;text-decoration:none;align-self:center}
-.purchase-modal-actions .purchase-kakao-btn{flex:1;min-height:48px;height:48px;border-radius:12px!important;font-size:15px!important}
-.purchase-modal-cancel{min-height:44px;height:44px}
+.purchase-modal-actions .ghost,.purchase-modal-actions .primary,.purchase-modal-actions .secondary,.purchase-modal-actions a{min-height:44px;height:44px;display:inline-flex;align-items:center;justify-content:center;padding:0 14px;border-radius:12px;text-decoration:none;align-self:center}
+.purchase-modal-actions .purchase-kakao-btn,
+.purchase-modal-actions .purchase-bank-btn{flex:1 1 160px;min-width:140px;min-height:48px;border-radius:12px!important;font-size:15px!important}
+.purchase-modal-actions .purchase-kakao-btn{height:48px}
+.purchase-modal-cancel{flex:0 0 auto;min-width:72px;min-height:44px;height:44px}
 body.is-lifetime-owned .purchase-usage{display:none!important}
-body.is-lifetime-owned .purchase-bank-panel{display:none!important}
 @media(max-width:960px){
   .purchase-plan-grid{--purchase-cols:2}
   .purchase-plan-grid[data-cols="1"]{--purchase-cols:1;max-width:100%;grid-template-columns:minmax(0,1fr)}
@@ -3581,7 +3594,7 @@ body.is-lifetime-owned .purchase-bank-panel{display:none!important}
   .purchase-plan-features li{grid-template-columns:minmax(0,1fr) auto}
   .purchase-modal-rows > div{grid-template-columns:1fr;gap:4px}
   .purchase-modal-actions{flex-direction:column-reverse}
-  .purchase-modal-actions .ghost,.purchase-modal-actions .primary,.purchase-modal-actions a,.purchase-modal-actions .purchase-kakao-btn{width:100%}
+  .purchase-modal-actions .ghost,.purchase-modal-actions .primary,.purchase-modal-actions a,.purchase-modal-actions .purchase-kakao-btn,.purchase-modal-actions .purchase-bank-btn{width:100%}
 }
 .admin-crm-points{display:grid;gap:12px;padding:0 14px 14px}
 .admin-crm-points-meta{display:flex;flex-wrap:wrap;gap:8px}
