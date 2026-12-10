@@ -48,8 +48,18 @@ function testDisabledBlocksIntent() {
   assert.ok(s.bankName);
 }
 
+function testEmptyAllowlistMeansNone() {
+  const s = normalizeSettings({
+    enabled: true,
+    allowedProductIds: []
+  });
+  assert.deepStrictEqual(s.allowedProductIds, []);
+  assert.strictEqual(s.enabled, true);
+}
+
 testNormalizeDefaults();
 testPublicOmitsAudit();
 testStatusConstants();
 testDisabledBlocksIntent();
+testEmptyAllowlistMeansNone();
 console.log('bankTransfer.test.js OK');

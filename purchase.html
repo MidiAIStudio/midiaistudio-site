@@ -43,8 +43,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./assets/css/style.css?v=bank-transfer-ai-split-1">
-  <link rel="stylesheet" href="assets/css/theme-light.css?v=bank-transfer-ai-split-1">
+  <link rel="stylesheet" href="./assets/css/style.css?v=support-bank-v2">
+  <link rel="stylesheet" href="assets/css/theme-light.css?v=support-bank-v2">
   <script defer src="./assets/js/analytics.js"></script>
   <script type="application/ld+json">
   {
@@ -98,6 +98,23 @@
         <p id="purchaseHeroLead">현재 판매 중인 이용권·라이선스·Credit 상품을 선택하세요.</p>
       </div>
       <p id="purchaseLifetimeNotice" class="purchase-lifetime-notice" hidden></p>
+      <aside id="bankTransferBanner" class="purchase-bank-banner hidden" aria-live="polite">
+        <div class="purchase-bank-banner-head">
+          <strong>공식 계좌이체 지원</strong>
+          <button type="button" class="ghost mini-btn" id="bankTransferBannerCopyBtn">계좌 복사</button>
+        </div>
+        <p id="bankTransferBannerCopy" class="purchase-bank-note">공식 계좌이체로 구매할 수 있습니다. 안내된 금액을 정확히 입금해 주세요.</p>
+        <p class="purchase-bank-account-line">
+          <span id="bankTransferBannerBank">-</span>
+          <span aria-hidden="true">·</span>
+          <span id="bankTransferBannerAccount">-</span>
+          <span aria-hidden="true">·</span>
+          <span id="bankTransferBannerHolder">-</span>
+        </p>
+        <p id="bankTransferBannerHint" class="muted small"></p>
+        <p id="bankTransferBannerMsg" class="muted small" aria-live="polite"></p>
+        <button type="button" class="secondary mini-btn" id="bankTransferBannerApply">계좌이체로 진행</button>
+      </aside>
       <div id="purchasePlanGrid" class="purchase-catalog" aria-live="polite"></div>
       <section id="purchaseTrialRow" class="purchase-trial-row" aria-label="무료 체험"></section>
       <section id="purchaseUsageGuide" class="purchase-usage" aria-live="polite" hidden></section>
@@ -107,10 +124,11 @@
         <p id="paypalStatus" class="muted small"></p>
       </div>
 
-      <details id="bankTransferNotice" class="purchase-bank-mini hidden">
-        <summary>공식 계좌이체</summary>
+      <section id="bankTransferNotice" class="purchase-bank-panel hidden" aria-label="계좌이체 신청">
+        <h2 class="purchase-bank-panel-title">계좌이체 신청</h2>
         <p id="bankTransferUserCopy" class="purchase-bank-note">공식 계좌이체로 구매할 수 있습니다. 안내된 금액을 정확히 입금해 주세요.</p>
         <div class="purchase-bank-grid">
+          <div><span>상품</span><strong id="bankTransferProductName">-</strong></div>
           <div><span id="bankTransferAmountLabel">입금 금액</span><strong id="bankTransferAmount">-</strong></div>
           <div><span>은행</span><strong id="bankTransferBankName">-</strong></div>
           <div>
@@ -124,9 +142,10 @@
           <label>입금자명 <input id="bankTransferDepositor" type="text" maxlength="80" autocomplete="name"></label>
           <label>입금 일시 <input id="bankTransferDepositAt" type="datetime-local"></label>
           <button type="button" class="primary" id="bankTransferSubmitBtn">입금 확인 요청</button>
+          <p class="muted small">입금 확인·이용권 지급은 관리자 확인 후 처리됩니다. 신청만으로 자동 지급되지 않습니다.</p>
           <p id="bankTransferFormMsg" class="form-msg"></p>
         </div>
-      </details>
+      </section>
     </section>
   </main>
 
@@ -146,6 +165,6 @@
   </footer>
   <script>window.MIDIAI_BASE_PATH='./';</script>
   <script type="module" src="./assets/js/config.js?v=credit-live-sale-1"></script>
-  <script type="module" src="./assets/js/app.js?v=bank-transfer-ai-split-1"></script>
+  <script type="module" src="./assets/js/app.js?v=support-bank-v2"></script>
 </body>
 </html>

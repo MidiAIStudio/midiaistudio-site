@@ -195,7 +195,7 @@ function applyAdminView(next, opts = {}) {
     }).catch(console.error);
   }
   if (next === 'bankTransfer') {
-    import('./admin-bank-transfer.js?v=bank-transfer-1').then((m) => {
+    import('./admin-bank-transfer.js?v=support-bank-v2').then((m) => {
       m.initAdminBankTransferPanel?.();
     }).catch(console.error);
   }

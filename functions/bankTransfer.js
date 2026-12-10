@@ -47,16 +47,20 @@ function normalizeProductId(raw) {
 
 function normalizeSettings(raw) {
   const data = raw && typeof raw === 'object' ? raw : {};
-  const allowed = Array.isArray(data.allowedProductIds)
-    ? data.allowedProductIds.map(normalizeProductId).filter(Boolean)
-    : DEFAULT_SETTINGS.allowedProductIds.slice();
+  // Explicit empty allowlist = none allowed (safe). Missing field → defaults.
+  let allowed;
+  if (Array.isArray(data.allowedProductIds)) {
+    allowed = [...new Set(data.allowedProductIds.map(normalizeProductId).filter(Boolean))];
+  } else {
+    allowed = DEFAULT_SETTINGS.allowedProductIds.slice();
+  }
   return {
     enabled: data.enabled === true,
     bankName: String(data.bankName || DEFAULT_SETTINGS.bankName).trim() || DEFAULT_SETTINGS.bankName,
     accountNumber: String(data.accountNumber || DEFAULT_SETTINGS.accountNumber).trim() || DEFAULT_SETTINGS.accountNumber,
     accountHolder: String(data.accountHolder || DEFAULT_SETTINGS.accountHolder).trim() || DEFAULT_SETTINGS.accountHolder,
     userCopyKo: String(data.userCopyKo || DEFAULT_SETTINGS.userCopyKo).trim() || DEFAULT_SETTINGS.userCopyKo,
-    allowedProductIds: allowed.length ? [...new Set(allowed)] : DEFAULT_SETTINGS.allowedProductIds.slice(),
+    allowedProductIds: allowed,
     allowCreditProducts: data.allowCreditProducts === true,
     updatedAt: data.updatedAt || null,
     updatedBy: String(data.updatedBy || '').trim()

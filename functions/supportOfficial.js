@@ -203,18 +203,13 @@ function createHandlers({ cors, requireUser, callLlm }) {
   async function supportCreateOfficialFromAi(req, res) {
     if (cors(req, res)) return;
     if (req.method !== 'POST') return res.status(405).json({ ok: false, message: 'POST only' });
-    try {
-      const user = await requireUser(req);
-      const db = admin.firestore();
-      const out = await createOfficialFromAi(db, user, req.body || {}, { callLlm });
-      return res.json(out);
-    } catch (err) {
-      return res.status(err.status || 500).json({
-        ok: false,
-        code: err.code || '',
-        message: err.message || '공식 문의 생성에 실패했습니다.'
-      });
-    }
+    // New AI sessions must not create official tickets / attach summaries via this API.
+    // Users file 1:1 support directly at /support.html. Legacy data remains readable.
+    return res.status(410).json({
+      ok: false,
+      code: 'AI_HANDOFF_DISABLED',
+      message: 'AI에서 공식 문의 자동 생성은 종료되었습니다. /support.html 에서 1:1 문의를 작성해 주세요.'
+    });
   }
 
   return { supportCreateOfficialFromAi, CHANNEL, isAiChannel, createOfficialFromAi };

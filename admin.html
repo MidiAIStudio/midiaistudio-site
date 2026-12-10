@@ -40,7 +40,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./assets/css/style.css?v=hub-md-list-2">
+  <link rel="stylesheet" href="./assets/css/style.css?v=support-bank-v2">
   <link rel="stylesheet" href="./assets/css/admin-push.css?v=settlement-1">
   <link rel="stylesheet" href="assets/css/theme-light.css?v=hub-md-list-2">
   <script defer src="./assets/js/analytics.js"></script>
@@ -969,14 +969,20 @@
                     <span>예금주</span>
                     <input id="adminBankHolder" type="text" value="MidiAIStudio">
                   </label>
-                  <label class="admin-settlement-row" for="adminBankAllowed">
-                    <span>허용 상품 ID</span>
-                    <input id="adminBankAllowed" type="text" placeholder="PASS_7D,PASS_30D,PASS_90D,LIFETIME">
-                  </label>
+                  <div class="admin-settlement-row admin-bank-allowlist">
+                    <span>허용 상품 (빈 목록 = 구매 불가)</span>
+                    <div id="adminBankAllowedList" class="admin-bank-product-list"><p class="muted small">카탈로그 불러오는 중…</p></div>
+                    <div class="admin-bank-allow-actions">
+                      <button type="button" class="secondary mini-btn" id="adminBankAllowAll">전체 선택</button>
+                      <button type="button" class="secondary mini-btn" id="adminBankAllowNone">전체 해제</button>
+                    </div>
+                    <input id="adminBankAllowed" type="hidden" value="">
+                  </div>
                   <label class="admin-settlement-row" for="adminBankCopy">
                     <span>구매 안내 문구</span>
                     <textarea id="adminBankCopy" rows="4"></textarea>
                   </label>
+                  <div id="adminBankHealth" class="admin-bank-health muted small" aria-live="polite">상태 확인 중…</div>
                 </div>
               </section>
               <section class="admin-push-card">
@@ -1141,12 +1147,12 @@
   <script>window.MIDIAI_BASE_PATH='./';</script>
   <script src="./assets/js/admin-nav.js?v=bank-transfer-1"></script>
   <script type="module" src="./assets/js/config.js?v=admin-access-1"></script>
-  <script type="module" src="./assets/js/app.js?v=bank-transfer-ai-split-1"></script>
+  <script type="module" src="./assets/js/app.js?v=support-bank-v2"></script>
   <script type="module" src="./assets/js/pricing-admin.js?v=purchase-license-orchestra-1"></script>
-  <script type="module" src="./assets/js/admin-console.js?v=bank-transfer-1"></script>
+  <script type="module" src="./assets/js/admin-console.js?v=support-bank-v2"></script>
   <script type="module" src="./assets/js/admin-welcome-benefit.js?v=welcome-ui-5"></script>
   <script type="module" src="./assets/js/admin-push.js?v=push-1"></script>
   <script type="module" src="./assets/js/admin-settlement.js?v=settlement-1"></script>
-  <script type="module" src="./assets/js/admin-bank-transfer.js?v=bank-transfer-1"></script>
+  <script type="module" src="./assets/js/admin-bank-transfer.js?v=support-bank-v2"></script>
 </body>
 </html>

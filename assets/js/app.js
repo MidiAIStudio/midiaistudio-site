@@ -1,5 +1,5 @@
 import { applyGuidesI18n } from './guides-i18n.js?v=20260720-drop-zone';
-import { initSupportChat, applySupportChatBranding } from './support-chat.js?v=bank-transfer-ai-split-1';
+import { initSupportChat, applySupportChatBranding } from './support-chat.js?v=support-bank-v2';
 import { initTheme, readPreference, setThemePreference } from './theme.js?v=theme-2';
 import {
   ensurePricing,
@@ -2292,7 +2292,7 @@ function selectPurchasePlan(id, opts={}){
     resultBox.innerHTML = '';
   }
   if(opts.scroll) $('purchaseCheckout')?.scrollIntoView({behavior:'smooth', block:'start'});
-  if(opts.confirm) openPurchaseConfirmModal();
+  if(opts.confirm) openPurchaseConfirmModal().catch(console.error);
 }
 function setPurchaseMode(mode, packId){
   if(mode === 'points' || mode === 'credits') selectPurchasePlan(packId || 'CREDIT_30');
@@ -2488,12 +2488,15 @@ function ensurePurchaseModal(){
       window.midiaiKakaoPay && window.midiaiKakaoPay();
     } else if(kind === 'bank'){
       closePurchaseConfirmModal();
+      updateBankTransferAmount();
       const panel = $('bankTransferNotice');
-      if(panel){
+      if(panel && bankTransferCanApplyNow()){
         panel.classList.remove('hidden');
-        try{ panel.open = true; }catch(_){}
-        updateBankTransferAmount();
         panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        $('bankTransferDepositor')?.focus();
+      } else {
+        const banner = $('bankTransferBanner');
+        banner?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }
     }
   });
@@ -2522,8 +2525,11 @@ function setPurchasePayBusy(busy){
     label.textContent = busy ? (pt.openingPay || '결제창 여는 중...') : (btn.getAttribute('data-pay-label') || label.textContent);
   }
 }
-function openPurchaseConfirmModal(){
+async function openPurchaseConfirmModal(){
   if(!isPurchasePage || (purchaseActionsLocked() && !isPointCheckout())) return;
+  if(isKoreanCheckout() && !bankTransferConfigLoaded){
+    try{ await loadBankTransferPublicConfig(); }catch(_){}
+  }
   const wrap = ensurePurchaseModal();
   const body = $('purchaseModalBody');
   if(!body) return;
@@ -2632,8 +2638,14 @@ function openPurchaseConfirmModal(){
         <span class="kakao-mark">pay</span><strong>${esc(payLabel)}</strong>
       </button>`
     : '';
-  const bankPayHtml = (purchaseUsesKakao() && bankTransferEnabledForSelectedProduct())
+  const bankReady = purchaseUsesKakao() && bankTransferEnabledForSelectedProduct();
+  const bankPayHtml = bankReady
     ? `<button type="button" class="secondary purchase-bank-btn" data-purchase-modal="bank">계좌이체로 구매</button>`
+    : '';
+  const methodHint = purchaseUsesKakao()
+    ? (bankReady
+      ? `<p class="purchase-modal-methods">결제 수단: <b>카카오페이</b> · <b>카드</b> · <b>공식 계좌이체</b></p>`
+      : `<p class="purchase-modal-methods">결제 수단: <b>카카오페이</b> · <b>카드</b></p>`)
     : '';
   const paypalPane = paypalCheckout
     ? `<div class="purchase-modal-paypal-pane">
@@ -2651,6 +2663,7 @@ function openPurchaseConfirmModal(){
       ${rows.map(([k,v])=>`<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}
     </dl>
     <p class="purchase-modal-lead">${esc(lead)}</p>
+    ${methodHint}
     <p id="purchaseModalStatus" class="muted small"></p>
     ${paypalPane}
     <div class="purchase-modal-actions">
@@ -2783,11 +2796,24 @@ let bankTransferPublicConfig = null;
 let bankTransferConfigLoaded = false;
 let bankTransferSubmitInFlight = false;
 
+/** Public ops config — no login required (must not use auth-gated callFunctionJson). */
 async function loadBankTransferPublicConfig(){
   if(!isPurchasePage || !isKoreanCheckout()) return null;
   try{
-    const data = await callFunctionJsonFallback(['getBankTransferPublicConfig'], {});
-    bankTransferPublicConfig = data?.settings || null;
+    const base = String(CONFIG.functionsBaseUrl || '').replace(/\/$/, '');
+    if(!base || base.includes('PASTE_')) throw new Error('Functions URL missing');
+    const res = await fetch(`${base}/getBankTransferPublicConfig`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+      mode: 'cors',
+      credentials: 'omit'
+    });
+    const data = await res.json().catch(() => ({}));
+    if(!res.ok || !(data && data.ok)){
+      throw new Error((data && data.message) || `bank config ${res.status}`);
+    }
+    bankTransferPublicConfig = data.settings || null;
     bankTransferConfigLoaded = true;
     return bankTransferPublicConfig;
   }catch(err){
@@ -2798,53 +2824,139 @@ async function loadBankTransferPublicConfig(){
   }
 }
 
-function bankTransferEnabledForSelectedProduct(){
+/** Feature ready: enabled + complete account fields from server (no product gate). */
+function bankTransferFeatureReady(){
   const cfg = bankTransferPublicConfig;
-  if(!cfg || cfg.enabled !== true) return false;
-  if(!cfg.bankName || !cfg.accountNumber || !cfg.accountHolder) return false;
+  return !!(
+    cfg
+    && cfg.enabled === true
+    && String(cfg.bankName || '').trim()
+    && String(cfg.accountNumber || '').trim()
+    && String(cfg.accountHolder || '').trim()
+  );
+}
+
+/**
+ * Empty allowlist = none allowed (FE/BE identical, safe default).
+ * Credits stay off unless allowCreditProducts is explicitly true.
+ */
+function bankTransferEnabledForSelectedProduct(){
+  if(!bankTransferFeatureReady()) return false;
+  const cfg = bankTransferPublicConfig;
   const pid = String(selectedPurchaseId || '').toUpperCase();
-  const allowed = Array.isArray(cfg.allowedProductIds) ? cfg.allowedProductIds.map((x)=>String(x).toUpperCase()) : [];
-  if(allowed.length && pid && !allowed.includes(pid)) return false;
-  // Primarily plan/subscription — credit packs only if settings allow
+  const allowed = Array.isArray(cfg.allowedProductIds)
+    ? cfg.allowedProductIds.map((x) => String(x).toUpperCase()).filter(Boolean)
+    : [];
+  if(!allowed.length) return false;
+  if(!pid || !allowed.includes(pid)) return false;
   if(/^CREDIT_|^MIRELO_CREDIT_/.test(pid) && cfg.allowCreditProducts !== true) return false;
   return true;
+}
+
+/** Can show/submit bank purchase apply UI (login required; submit re-checks server). */
+function bankTransferCanApplyNow(){
+  return (
+    isPurchasePage
+    && isKoreanCheckout()
+    && !!currentUser
+    && !purchaseActionsLocked()
+    && !isPointCheckout()
+    && bankTransferEnabledForSelectedProduct()
+  );
+}
+
+function fillBankTransferAccountFields(cfg){
+  const bank = cfg?.bankName || '-';
+  const account = cfg?.accountNumber || '-';
+  const holder = cfg?.accountHolder || '-';
+  const copy = cfg?.userCopyKo || '';
+  if($('bankTransferBankName')) $('bankTransferBankName').textContent = bank;
+  if($('bankTransferAccountNumber')) $('bankTransferAccountNumber').textContent = account;
+  if($('bankTransferAccountHolder')) $('bankTransferAccountHolder').textContent = holder;
+  if($('bankTransferUserCopy')) $('bankTransferUserCopy').textContent = copy;
+  if($('bankTransferBannerBank')) $('bankTransferBannerBank').textContent = bank;
+  if($('bankTransferBannerAccount')) $('bankTransferBannerAccount').textContent = account;
+  if($('bankTransferBannerHolder')) $('bankTransferBannerHolder').textContent = holder;
+  if($('bankTransferBannerCopy')) $('bankTransferBannerCopy').textContent =
+    copy || '공식 계좌이체로 구매할 수 있습니다.';
 }
 
 function updateBankTransferAmount(){
   const labelEl = $('bankTransferAmountLabel');
   const amountEl = $('bankTransferAmount');
-  const bank = $('bankTransferNotice');
+  const banner = $('bankTransferBanner');
+  const panel = $('bankTransferNotice');
+  const form = $('bankTransferForm');
+  const hint = $('bankTransferBannerHint');
+  const productLabel = $('bankTransferProductName');
   const cfg = bankTransferPublicConfig;
-  const show = isPurchasePage && isKoreanCheckout() && !purchaseActionsLocked() && !isPointCheckout()
-    && bankTransferEnabledForSelectedProduct();
-  if(bank) bank.classList.toggle('hidden', !show);
-  if(!show) return;
+  const onKoPurchase = isPurchasePage && isKoreanCheckout();
+  const featureOn = onKoPurchase && bankTransferFeatureReady();
+  const canApply = bankTransferCanApplyNow();
+
+  if(banner) banner.classList.toggle('hidden', !featureOn);
+  if(panel) panel.classList.toggle('hidden', !canApply);
+  if(form) form.classList.toggle('hidden', !canApply);
+
+  if(!featureOn){
+    if(hint) hint.textContent = '';
+    return;
+  }
+  fillBankTransferAccountFields(cfg);
+
+  if(purchaseActionsLocked()){
+    if(hint) hint.textContent = 'Lifetime 보유 중에는 이용권 계좌이체 신청이 필요하지 않습니다. 크레딧은 카드·카카오페이로 충전하세요.';
+  } else if(isPointCheckout()){
+    if(hint) hint.textContent = '크레딧 충전은 계좌이체 대상이 아닙니다. 이용권·라이선스 상품을 선택하면 신청할 수 있습니다.';
+  } else if(!bankTransferEnabledForSelectedProduct()){
+    if(hint) hint.textContent = '선택한 상품은 계좌이체 허용 목록에 없습니다. 다른 이용권을 선택하거나 카카오페이로 결제해 주세요.';
+  } else if(!currentUser){
+    if(hint) hint.textContent = '계좌이체 신청은 Google 로그인 후 구매하기에서 진행할 수 있습니다.';
+  } else {
+    if(hint) hint.textContent = '구매하기에서 카카오페이·카드 또는 계좌이체를 선택할 수 있습니다.';
+  }
+
+  if(!canApply) return;
   const ctx = purchaseCheckout();
   const discountOn = isDiscountCampaignActive();
   if(labelEl) labelEl.textContent = discountOn ? '입금 금액(할인)' : '입금 금액';
   if(amountEl) amountEl.textContent = ctx.displaySale || purchaseDisplayPrice();
-  if($('bankTransferBankName')) $('bankTransferBankName').textContent = cfg?.bankName || '-';
-  if($('bankTransferAccountNumber')) $('bankTransferAccountNumber').textContent = cfg?.accountNumber || '-';
-  if($('bankTransferAccountHolder')) $('bankTransferAccountHolder').textContent = cfg?.accountHolder || '-';
-  if($('bankTransferUserCopy')) $('bankTransferUserCopy').textContent = cfg?.userCopyKo || '';
+  if(productLabel){
+    const pass = selectedPassPack();
+    const name = pass?.nameKo || pass?.name || ctx.name || selectedPurchaseId || '';
+    productLabel.textContent = name;
+  }
 }
 
 function bindBankTransferPurchaseUi(){
   if(!isPurchasePage || document.body.dataset.bankTransferBound === '1') return;
   document.body.dataset.bankTransferBound = '1';
-  $('bankTransferCopyBtn')?.addEventListener('click', async ()=>{
-    const text = String($('bankTransferAccountNumber')?.textContent || '').trim();
-    if(!text) return;
+  const copyAccount = async ()=>{
+    const text = String($('bankTransferAccountNumber')?.textContent || $('bankTransferBannerAccount')?.textContent || '').trim();
+    if(!text || text === '-') return;
     try{
       await navigator.clipboard.writeText(text);
       const msg = $('bankTransferFormMsg');
       if(msg){ msg.textContent = '계좌번호가 복사되었습니다.'; msg.style.color = '#8ff3c5'; }
+      const bannerMsg = $('bankTransferBannerMsg');
+      if(bannerMsg){ bannerMsg.textContent = '계좌번호가 복사되었습니다.'; }
     }catch{
       const msg = $('bankTransferFormMsg');
       if(msg){ msg.textContent = '복사에 실패했습니다. 계좌번호를 직접 선택해 주세요.'; msg.style.color = '#ff9aac'; }
     }
-  });
+  };
+  $('bankTransferCopyBtn')?.addEventListener('click', () => copyAccount().catch(console.error));
+  $('bankTransferBannerCopyBtn')?.addEventListener('click', () => copyAccount().catch(console.error));
   $('bankTransferSubmitBtn')?.addEventListener('click', ()=>submitBankTransferRequest().catch(console.error));
+  $('bankTransferBannerApply')?.addEventListener('click', ()=>{
+    const panel = $('bankTransferNotice');
+    if(panel && bankTransferCanApplyNow()){
+      panel.classList.remove('hidden');
+      panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    } else {
+      openPurchaseConfirmModal();
+    }
+  });
   loadBankTransferPublicConfig().then(()=>updateBankTransferAmount()).catch(()=>{});
 }
 
@@ -5792,6 +5904,7 @@ function bindSearch(list){ const input=$('boardSearch'); if(!input || input.data
 const TICKET_CATEGORIES=[
   {value:'login',labelKey:'cat_login'},
   {value:'license',labelKey:'cat_license'},
+  {value:'credits',labelKey:'cat_credits'},
   {value:'payment',labelKey:'cat_payment'},
   {value:'bank_transfer',labelKey:'cat_bank_transfer'},
   {value:'bug',labelKey:'cat_bug'},
@@ -5847,6 +5960,7 @@ function supportLocaleText(){
     submit:'Submit ticket',
     cat_login:'Login / Account',
     cat_license:'License',
+    cat_credits:'Credits',
     cat_payment:'Payment / Refund',
     cat_bank_transfer:'Bank transfer deposit',
     cat_bug:'Bug / Error',
@@ -5901,6 +6015,7 @@ function supportLocaleText(){
     submit:'送信',
     cat_login:'ログイン/アカウント',
     cat_license:'ライセンス',
+    cat_credits:'クレジット',
     cat_payment:'決済/返金',
     cat_bank_transfer:'口座振込の入金確認',
     cat_bug:'不具合/バグ',
@@ -5955,6 +6070,7 @@ function supportLocaleText(){
     submit:'문의 등록',
     cat_login:'로그인/계정',
     cat_license:'라이선스',
+    cat_credits:'크레딧',
     cat_payment:'결제/환불',
     cat_bank_transfer:'계좌이체 입금 확인',
     cat_bug:'오류/버그',
@@ -6984,10 +7100,9 @@ function bindTicketActions(root=document){
     btn.addEventListener('click',()=>requestTicketHumanHandoff(btn.dataset.ticketHandoff));
   });
 }
-async function requestTicketHumanHandoff(ticketId){
-  // Legacy in-thread handoff removed: AI → official is an independent ticket via AI chat composer.
-  if(!ticketId) return;
-  location.href = `./support.html?fromAi=${encodeURIComponent(ticketId)}`;
+async function requestTicketHumanHandoff(_ticketId){
+  // AI must not hand off ticket data. Guide users to the plain official form only.
+  location.href = './support.html';
 }
 
 function modalEscapeClose(root, handler){
@@ -8257,6 +8372,7 @@ function adminTicketCategoryKo(v){
   return ({
     login:'로그인/계정',
     license:'라이선스',
+    credits:'크레딧',
     payment:'결제/환불',
     bank_transfer:'계좌이체 입금 확인',
     bug:'오류/버그',
@@ -8411,15 +8527,15 @@ function renderAdminTicketTable(){
         ${(t.aiIntakeSummary || t.aiSummary) ? `<div class="admin-ticket-ai-summary"><b>AI 상담 연계 요약</b>\n${esc(t.aiIntakeSummary || t.aiSummary)}${t.linkedAiSessionId ? `\n참조 세션: ${esc(t.linkedAiSessionId)}` : ''}</div>` : ''}
         ${t.bankTransferFields ? `<div class="admin-ticket-ai-summary"><b>계좌이체</b>\nID: ${esc(t.bankTransferFields.requestId || t.bankTransferRequestId || '')} · ${esc(t.bankTransferFields.productName || '')} · ${esc(String(t.bankTransferFields.amount || ''))} ${esc(t.bankTransferFields.currency || '')} · ${esc(t.bankTransferFields.depositorName || '')} · ${esc(t.bankTransferFields.status || '')}</div>` : ''}
         <div class="admin-ticket-replies-block admin-chat-thread-wrap">
-          <h4>실시간 대화</h4>
+          <h4>${isOfficialSupportTicket(t) ? '실시간 대화' : 'AI 상담 기록 (읽기 전용)'}</h4>
           <div class="admin-ticket-replies admin-chat-thread" data-replies="${esc(t.id)}"></div>
-          <form class="reply-form admin-ticket-reply-form admin-chat-composer" data-ticket="${esc(t.id)}">
+          ${isOfficialSupportTicket(t) ? `<form class="reply-form admin-ticket-reply-form admin-chat-composer" data-ticket="${esc(t.id)}">
             <textarea rows="2" placeholder="${esc(tr('chat_placeholder'))}" required></textarea>
             <div class="admin-ticket-reply-actions">
               <button class="primary mini-btn" type="submit">${esc(tr('chat_send'))}</button>
               <button type="button" class="secondary mini-btn" data-ticket-close="${esc(t.id)}">${tr('close')}</button>
             </div>
-          </form>
+          </form>` : `<p class="muted small">AI 세션에는 관리자 답변·핸드오프를 하지 않습니다. 공식 1:1 문의 탭에서만 응대하세요.</p>`}
         </div>
       </div></td>
     </tr>`;
@@ -15835,6 +15951,10 @@ async function callFunctionJson(name, payload){
   return result.data;
 }
 try { window.__midiaiCallFunctionJson = callFunctionJson; } catch (_) {}
+try {
+  window.__midiaiGetPricingCache = getPricingCache;
+  window.__midiaiPassProducts = typeof getPassProducts === 'function' ? getPassProducts() : null;
+} catch (_) {}
 async function callFunctionJsonFallback(names, payload){
   let lastErr = null;
   for(const name of names){

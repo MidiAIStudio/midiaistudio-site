@@ -397,32 +397,37 @@ function isWeakOrConflictingRetrieval(passages) {
   return false;
 }
 
+function officialSupportGuide(locale = 'ko') {
+  if (locale === 'en') {
+    return 'For payment, refund, bank-deposit confirmation, license restore, missing credits, or account admin work, please use the official 1:1 support form: /support.html — AI cannot complete those actions.';
+  }
+  if (locale === 'ja') {
+    return '決済・返金・振込確認・ライセンス復元・クレジット不足・アカウント処理は公式の1:1お問い合わせ（/support.html）からご連絡ください。AIでは完了できません。';
+  }
+  return '결제·환불·계좌이체 입금 확인·라이선스 복구·크레딧 누락·계정 처리는 공식 1:1 문의(/support.html)로 남겨 주세요. AI는 해당 작업을 완료할 수 없습니다.';
+}
+
 function templateAnswer(question, passages, { personal, lowConfidence, wantHuman, locale, clarify }) {
   const loc = locale || 'ko';
   if (wantHuman) {
     return {
-      text:
-        loc === 'en'
-          ? 'I will connect you to a counselor. Please wait a moment.'
-          : loc === 'ja'
-            ? 'オペレーターに接続します。少々お待ちください。'
-            : '상담사에게 연결해 드리겠습니다. 잠시만 기다려 주세요.',
-      suggestHandoff: true,
-      confidence: 0.9,
-      refs: []
+      text: officialSupportGuide(loc),
+      suggestHandoff: false,
+      confidence: 0.95,
+      refs: [{ label: loc === 'en' ? '1:1 Support' : loc === 'ja' ? '1:1お問い合わせ' : '1:1 문의', href: '/support.html' }]
     };
   }
   if (personal) {
     return {
       text:
         loc === 'en'
-          ? 'I will check your account-linked license/payment status when available. If something still looks wrong after that, a counselor can take write actions.'
+          ? `I can explain general license/payment policy. For account-specific grants or corrections, ${officialSupportGuide('en')}`
           : loc === 'ja'
-            ? 'アカウントに紐づくライセンス/支払い状態を確認します。それでも解決しない場合はオペレーターが対応します。'
-            : '계정에 연결된 이용권·결제 상태를 확인합니다. 확인 후에도 맞지 않으면 상담사가 조치할 수 있습니다.',
+            ? `一般的な利用・決済案内はできます。アカウント個別の付与・修正は${officialSupportGuide('ja')}`
+            : `일반적인 이용권·결제 안내는 가능합니다. 계정별 지급·수정이 필요하면 ${officialSupportGuide('ko')}`,
       suggestHandoff: false,
       confidence: 0.7,
-      refs: []
+      refs: [{ label: loc === 'en' ? '1:1 Support' : '1:1 문의', href: '/support.html' }]
     };
   }
   if (clarify) {
@@ -437,13 +442,13 @@ function templateAnswer(question, passages, { personal, lowConfidence, wantHuman
     return {
       text:
         loc === 'en'
-          ? 'I could not find a reliable official answer for this. I will not guess. Would you like a counselor?'
+          ? `I could not find a reliable official answer for this, so I will not guess. ${officialSupportGuide('en')}`
           : loc === 'ja'
-            ? '公式資料で確実な案内が見つかりません。推測ではお答えできません。オペレーターに接続しますか？'
-            : '이 부분은 공식 자료에서 정확히 확인하기 어렵습니다. 추측으로 안내드리지 않고, 상담사에게 연결해 드릴까요?',
-      suggestHandoff: true,
+            ? `公式資料で確実な案内が見つかりません。推測ではお答えできません。${officialSupportGuide('ja')}`
+            : `이 부분은 공식 자료에서 정확히 확인하기 어렵습니다. 추측으로 안내드리지 않습니다. ${officialSupportGuide('ko')}`,
+      suggestHandoff: false,
       confidence: 0.2,
-      refs: [],
+      refs: [{ label: loc === 'en' ? '1:1 Support' : '1:1 문의', href: '/support.html' }],
       noReliableKnowledge: true
     };
   }
@@ -794,7 +799,7 @@ async function writeTurnScopedFailureReply(db, ticketId, { locale, errorCategory
           : '回答を完了できませんでした。メッセージは保存されています。再試行するかスタッフ接続もできます。'
         : retryable
           ? '지금은 답변을 완료하지 못했습니다. 메시지는 저장되었습니다. 다시 메시지를 보내면 AI 상담을 계속할 수 있습니다.'
-          : '답변을 완료하지 못했습니다. 메시지는 저장되었습니다. 다시 시도하거나 상담사에게 연결할 수 있습니다.';
+          : '답변을 완료하지 못했습니다. 메시지는 저장되었습니다. 다시 메시지를 보내 주세요. 결제·계정 처리는 /support.html 공식 1:1 문의를 이용해 주세요.';
   await writeAiReply(db, ticketId, {
     text,
     suggestHandoff: false,
@@ -856,14 +861,7 @@ async function writeAiReply(db, ticketId, payload) {
   } else {
     patch.lastAiTurnFailure = admin.firestore.FieldValue.delete();
   }
-  if (payload.forceWaiting) {
-    patch.conversationMode = MODE.WAITING;
-    patch.humanRequestedAt = admin.firestore.FieldValue.serverTimestamp();
-    patch.adminRead = false;
-    patch.adminNotified = false;
-    patch.adminNotifyKind = 'ticket';
-    patch.adminNotifyAt = admin.firestore.FieldValue.serverTimestamp();
-  }
+  // forceWaiting / human handoff from AI is disabled — never flip conversationMode here.
   await ticketRef.update(patch);
 }
 
@@ -1065,10 +1063,10 @@ function sanitizeUserFacingText(text, locale = 'ko') {
   let out = raw;
   const personalNeedAccount =
     locale === 'en'
-      ? 'Personal plan expiry or payment status needs an account check. I can connect you to a counselor for an accurate confirmation.'
+      ? 'Personal plan expiry or payment status needs an account check. Please use the official 1:1 support form (/support.html).'
       : locale === 'ja'
-        ? '個人の利用期限やお支払い状況はアカウント確認が必要な情報です。正確な確認のためオペレーターに接続できます。'
-        : '개인 이용권 만료일이나 결제 상태는 계정 확인이 필요한 정보입니다. 정확한 확인이 필요하시면 상담사에게 연결해드릴게요.';
+        ? '個人の利用期限やお支払い状況はアカウント確認が必要です。公式の1:1お問い合わせ（/support.html）をご利用ください。'
+        : '개인 이용권 만료일이나 결제 상태는 계정 확인이 필요합니다. 공식 1:1 문의(/support.html)를 이용해 주세요.';
   const hadSchemaLeak =
     /listPriceKrw|salePriceKrw|durationDays|creditAmount|isLifetime|saleOk|\bPASS_\d|\bCREDIT_\d|\bname\s*=|\bid\s*=|\bplan\s*=\s*trial|\bstatus\s*=\s*active|\blicense_\w+\s*=/i.test(
       raw
@@ -1084,10 +1082,10 @@ function sanitizeUserFacingText(text, locale = 'ko') {
 
   if (hadSchemaLeak || hadMetaLeak) {
     return locale === 'en'
-      ? 'Please check the Purchase page for current plans and prices. I can also connect you to a counselor.'
+      ? 'Please check the Purchase page for current plans and prices. For account-specific help, use /support.html.'
       : locale === 'ja'
-        ? '現在の商品と価格は購入ページでご確認ください。必要ならオペレーターにも接続できます。'
-        : '현재 상품과 가격은 구매 페이지에서 확인해 주세요. 필요하시면 상담사에게도 연결해 드릴 수 있습니다.';
+        ? '現在の商品と価格は購入ページでご確認ください。アカウント個別の対応は /support.html をご利用ください。'
+        : '현재 상품과 가격은 구매 페이지에서 확인해 주세요. 계정별 처리는 /support.html 공식 1:1 문의를 이용해 주세요.';
   }
 
   // Replace leaked phrases before stripping tokens (avoid dangling particles like "로").
@@ -1128,12 +1126,16 @@ function sanitizeUserFacingText(text, locale = 'ko') {
   // Never claim admin-only actions were completed by the AI.
   if (ADMIN_ONLY_ACTION_CLAIM_RE.test(out)) {
     ADMIN_ONLY_ACTION_CLAIM_RE.lastIndex = 0;
-    out =
-      locale === 'en'
-        ? 'That needs an official support agent (deposit confirmation, manual grant, refund, license restore, or account change). I can help you open an official ticket.'
-        : locale === 'ja'
-          ? '入金確認・手動付与・返金・ライセンス復旧・アカウント変更は公式サポート担当が対応します。公式チケット作成をご案内できます。'
-          : '입금 확인·수동 지급·환불·라이선스 복구·계정 변경은 공식 상담사가 처리합니다. 공식 1:1 문의로 연결해 드릴게요.';
+    out = officialSupportGuide(locale);
+  }
+
+  // Ban counselor-connect / waiting-agent phrasing.
+  if (
+    /상담사에게\s*연결|상담원\s*연결|connect(ing)?\s+you\s+to\s+(a\s+)?(counselor|agent|human)|waiting\s+for\s+(an?\s+)?agent|オペレーターに接続|connection\s+complete|handed\s*off|공식\s*문의로\s*연결해\s*드릴/i.test(
+      out
+    )
+  ) {
+    out = officialSupportGuide(locale);
   }
 
   // If schema/instruction residue remains, fall back to a safe generic line.
@@ -1143,10 +1145,10 @@ function sanitizeUserFacingText(text, locale = 'ko') {
   ) {
     out =
       locale === 'en'
-        ? 'Please check the Purchase page for current plans and prices. I can also connect you to a counselor.'
+        ? 'Please check the Purchase page for current plans and prices. For account-specific help, use /support.html.'
         : locale === 'ja'
-          ? '現在の商品と価格は購入ページでご確認ください。必要ならオペレーターにも接続できます。'
-          : '현재 상품과 가격은 구매 페이지에서 확인해 주세요. 필요하시면 상담사에게도 연결해 드릴 수 있습니다.';
+          ? '現在の商品と価格は購入ページでご確認ください。アカウント個別の対応は /support.html をご利用ください。'
+          : '현재 상품과 가격은 구매 페이지에서 확인해 주세요. 계정별 처리는 /support.html 공식 1:1 문의를 이용해 주세요.';
   }
   if (!out && hadInternal) out = personalNeedAccount;
   return out;
@@ -1271,70 +1273,12 @@ async function loadLiveCatalogPassages(db, question, locale = 'ko') {
   }
 }
 
-async function handleHandoffSummary(db, user, ticketId) {
-  if (!ticketId) throw Object.assign(new Error('ticketId required'), { status: 400 });
-  const ticketRef = db.collection('supportTickets').doc(ticketId);
-  const snap = await ticketRef.get();
-  if (!snap.exists) throw Object.assign(new Error('Ticket not found'), { status: 404 });
-  const ticket = snap.data() || {};
-  if (ticket.uid !== user.uid) {
-    const roleSnap = await db.collection('users').doc(user.uid).get();
-    const role = String((roleSnap.data() || {}).role || '').toLowerCase();
-    if (role !== 'admin' && role !== 'developer' && role !== 'staff') {
-      throw Object.assign(new Error('Forbidden'), { status: 403 });
-    }
-  }
-
-  const replies = await loadRecentReplies(db, ticketId, 40);
-  const transcript = buildTranscript(ticket, replies);
-  const attachments = [];
-  if (Array.isArray(ticket.attachments)) {
-    for (const a of ticket.attachments) if (a?.name) attachments.push(a.name);
-  }
-  for (const r of replies) {
-    if (Array.isArray(r.attachments)) {
-      for (const a of r.attachments) if (a?.name) attachments.push(a.name);
-    }
-  }
-
-  let summary =
-    `문제:\n${String(ticket.title || ticket.content || '').slice(0, 200)}\n\n` +
-    `대화 요약:\n${transcript.split('\n').slice(-12).join('\n')}\n\n` +
-    `현재 상태: 상담사 연결 요청\n` +
-    (attachments.length ? `첨부:\n- ${attachments.slice(0, 10).join('\n- ')}` : '첨부: 없음');
-
-  try {
-    const llm = await callLlmIfConfigured(
-      'Summarize this MidiAI Studio support chat for a human agent in Korean. Short bullet sections: 문제, 사용자가 확인한 내용, AI가 안내한 내용, 해결 여부, 현재 상태, 첨부. Do not invent facts.',
-      transcript.slice(0, 5000)
-    );
-    if (llm) summary = llm.slice(0, 2500);
-  } catch (err) {
-    console.warn('handoff summary LLM', err && err.message);
-  }
-
-  await ticketRef.update({
-    conversationMode: MODE.WAITING,
-    aiSummary: summary,
-    aiSummaryUpdatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    humanRequestedAt: admin.firestore.FieldValue.serverTimestamp(),
-    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    adminRead: false,
-    adminNotified: false,
-    adminNotifyKind: 'ticket',
-    adminNotifyAt: admin.firestore.FieldValue.serverTimestamp()
-  });
-
-  await ticketRef.collection('replies').add({
-    uid: 'system-ai',
-    role: 'ai',
-    displayName: 'MidiAI Studio AI',
-    content: `[AI 상담 요약]\n${summary}`,
-    messageType: 'ai_summary',
-    createdAt: admin.firestore.FieldValue.serverTimestamp()
-  });
-
-  return { ok: true };
+/** Disabled: AI must not enter waiting_human / create handoff summaries for new sessions. */
+async function handleHandoffSummary(_db, _user, _ticketId) {
+  throw Object.assign(
+    new Error('AI counselor handoff is disabled. Use /support.html for official 1:1 support.'),
+    { status: 410, code: 'AI_HANDOFF_DISABLED' }
+  );
 }
 
 async function handleSupportAiReply(db, user, ticketId, { debug = false } = {}) {
@@ -1483,8 +1427,16 @@ async function handleSupportAiReplyCore(db, user, ticketId, ticket, ticketRef, {
   const personal = isPersonal(rawQuestion);
   const wantHuman = wantsHuman(rawQuestion);
   if (wantHuman) {
-    const result = await handleHandoffSummary(db, user, ticketId);
-    return { ...result, handedOff: true, ...(debug ? { _rag: ragDebug } : {}) };
+    // Never change conversationMode / create tickets / notify admin from AI.
+    const guide = templateAnswer(rawQuestion, [], {
+      personal: false,
+      lowConfidence: false,
+      wantHuman: true,
+      locale
+    });
+    await writeAiReply(db, ticketId, guide);
+    await recordRateSuccess(db, user.uid);
+    return { ok: true, guidedOfficialSupport: true, ...(debug ? { _rag: ragDebug } : {}) };
   }
 
   const clarifySource = resolution.ambiguousPivot || rawQuestion;
@@ -1755,9 +1707,13 @@ async function handleSupportAiReplyCore(db, user, ticketId, ticket, ticketRef, {
             passages.length || (toolSnapshot && toolSnapshot.facts && toolSnapshot.facts.length)
               ? 0.82
               : 0.7,
-          suggestHandoff: /상담사|human|agent|オペレーター/i.test(synth.text),
+          suggestHandoff: false,
           noReliableKnowledge: false
         };
+        // Strip banned counselor-connect phrasing if the model invents it.
+        if (/상담사에게\s*연결|waiting\s+for\s+(an?\s+)?agent|オペレーターに接続|connection\s+complete/i.test(answer.text)) {
+          answer.text = officialSupportGuide(locale);
+        }
         clarify = null;
         answerSynthesisSucceeded = true;
         if (synth.retried) answerSynthesisFallbackReason = 'semantic_drift_resynth';
@@ -1820,9 +1776,14 @@ async function handleSupportAiReplyCore(db, user, ticketId, ticket, ticketRef, {
         ? 'I can explain that in product terms. Which feature do you mean — conversion, Arrange, or Easy Key?'
         : '제품 사용 기준으로 안내드릴게요. 변환, 편곡(Arrange), 쉬운 키 중 어떤 기능인가요?';
   }
+  let cleaned = sanitizeUserFacingText(finalText, locale);
+  if (/상담사에게\s*연결|waiting\s+for\s+(an?\s+)?agent|オペレーターに接続|connection\s+complete|handed\s*off/i.test(cleaned)) {
+    cleaned = officialSupportGuide(locale);
+  }
   answer = {
     ...answer,
-    text: sanitizeUserFacingText(finalText, locale)
+    text: cleaned,
+    suggestHandoff: false
   };
 
   if (synthMeta && synthMeta.gate) {
@@ -1912,19 +1873,11 @@ function createSupportAiHandlers({ db, cors, requireUser }) {
   async function supportAiHandoffSummary(req, res) {
     if (cors(req, res)) return;
     if (req.method !== 'POST') return res.status(405).json({ ok: false, message: 'POST only' });
-    try {
-      const user = await requireUser(req);
-      const ticketId = String(req.body?.ticketId || '').trim();
-      const result = await handleHandoffSummary(db, user, ticketId);
-      return res.json(result);
-    } catch (err) {
-      const status = err.status || 500;
-      console.error('supportAiHandoffSummary', err && err.message);
-      return res.status(status).json({
-        ok: false,
-        message: err.message || 'supportAiHandoffSummary failed'
-      });
-    }
+    return res.status(410).json({
+      ok: false,
+      code: 'AI_HANDOFF_DISABLED',
+      message: 'AI counselor handoff is disabled. Use /support.html for official 1:1 support.'
+    });
   }
 
   return { supportAiReply, supportAiHandoffSummary };
