@@ -43,8 +43,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./assets/css/style.css?v=purchase-license-orchestra-1">
-  <link rel="stylesheet" href="assets/css/theme-light.css?v=purchase-license-orchestra-1">
+  <link rel="stylesheet" href="./assets/css/style.css?v=bank-transfer-ai-split-1">
+  <link rel="stylesheet" href="assets/css/theme-light.css?v=bank-transfer-ai-split-1">
   <script defer src="./assets/js/analytics.js"></script>
   <script type="application/ld+json">
   {
@@ -108,13 +108,24 @@
       </div>
 
       <details id="bankTransferNotice" class="purchase-bank-mini hidden">
-        <summary>계좌입금 안내</summary>
+        <summary>공식 계좌이체</summary>
+        <p id="bankTransferUserCopy" class="purchase-bank-note">공식 계좌이체로 구매할 수 있습니다. 안내된 금액을 정확히 입금해 주세요.</p>
         <div class="purchase-bank-grid">
-          <div><span id="bankTransferAmountLabel">금액</span><strong id="bankTransferAmount">129,000원</strong></div>
-          <div><span>카카오뱅크</span><strong>3333-37-8700109</strong></div>
-          <div><span>예금주</span><strong>미디에이아이스튜디오</strong></div>
+          <div><span id="bankTransferAmountLabel">입금 금액</span><strong id="bankTransferAmount">-</strong></div>
+          <div><span>은행</span><strong id="bankTransferBankName">-</strong></div>
+          <div>
+            <span>계좌</span>
+            <strong id="bankTransferAccountNumber">-</strong>
+            <button type="button" class="ghost mini-btn" id="bankTransferCopyBtn">복사</button>
+          </div>
+          <div><span>예금주</span><strong id="bankTransferAccountHolder">-</strong></div>
         </div>
-        <p class="purchase-bank-note">계좌이체 후 1:1 문의에 입금자명을 남겨주세요. 입금 확인 후 라이선스를 지급해드립니다.</p>
+        <div id="bankTransferForm" class="purchase-bank-form">
+          <label>입금자명 <input id="bankTransferDepositor" type="text" maxlength="80" autocomplete="name"></label>
+          <label>입금 일시 <input id="bankTransferDepositAt" type="datetime-local"></label>
+          <button type="button" class="primary" id="bankTransferSubmitBtn">입금 확인 요청</button>
+          <p id="bankTransferFormMsg" class="form-msg"></p>
+        </div>
       </details>
     </section>
   </main>
@@ -135,6 +146,6 @@
   </footer>
   <script>window.MIDIAI_BASE_PATH='./';</script>
   <script type="module" src="./assets/js/config.js?v=credit-live-sale-1"></script>
-  <script type="module" src="./assets/js/app.js?v=trial-1min"></script>
+  <script type="module" src="./assets/js/app.js?v=bank-transfer-ai-split-1"></script>
 </body>
 </html>

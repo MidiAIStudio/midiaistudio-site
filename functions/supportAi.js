@@ -87,9 +87,16 @@ const FORBIDDEN_USER_FACING_RE =
 
 /** Schema / internal id leaks that must never reach the customer. */
 const SCHEMA_FIELD_LEAK_RE =
-  /\b(listPriceKrw|salePriceKrw|effectivePriceKrw|durationDays|creditAmount|isLifetime|saleOk|archived|productType|productId|sortOrder)\s*=\s*[^\s|,]*/gi;
+  /\b(listPriceKrw|salePriceKrw|effectivePriceKrw|durationDays|creditAmount|isLifetime|saleOk|archived|productType|productId|sortOrder|license_plan|license_status|license_licensed|license_active|license_present|license_expiresAt|license_startsAt|pass_product|account_email_masked|account_authenticated|email_verified|credit_balance|credit_wallet_present|payment_query_status|license_canonical)\s*=\s*[^\s|,]*/gi;
+
+/** Bare internal account/tool field dumps (with or without spaces around =). */
+const ACCOUNT_FIELD_LEAK_RE =
+  /\b(plan|status|licensed|license_plan|license_status|license_\w+|pass_product|productId|productType|saleOk|isLifetime)\s*=\s*[^\s|,]+/gi;
 
 const INTERNAL_PRODUCT_ID_RE = /\b(PASS_7D|PASS_30D|PASS_90D|CREDIT_\d+)\b/gi;
+
+const ADMIN_ONLY_ACTION_CLAIM_RE =
+  /(입금\s*확인(을|를)?\s*(완료|처리)|수동\s*지급(을|를)?\s*(완료|처리)|환불(을|를)?\s*(완료|처리)|라이선스(를|을)?\s*(복구|재발급)|크레딧(을|를)?\s*(조정|차감|지급).{0,12}(완료|했습니다)|계정을\s*(변경|수정).{0,12}(완료|했습니다))/i;
 
 const META_INSTRUCTION_LEAK_RE =
   /("?Full"?\s*같은\s*내부[^.。\n]*[.。!]?)|(보관\s*\/?\s*중지\s*상품[^.。\n]*[.。!]?)|(사용자에게\s*말하지\s*마세요[^.。\n]*[.。!]?)|(Never\s+say\s+internal[^.。\n]*[.。!]?)|(Do\s+not\s+present\s+it\s+as\s+available[^.。\n]*[.。!]?)|(아래\s*항목만\s*현재\s*판매[^.。\n]*[.。!]?)|(Only\s+list\s+these\s+as\s+currently\s+for\s+sale[^.。\n]*[.。!]?)|(name=\S+(\s*\|\s*)?)+(id=\S+)?/gi;
@@ -1063,7 +1070,7 @@ function sanitizeUserFacingText(text, locale = 'ko') {
         ? '個人の利用期限やお支払い状況はアカウント確認が必要な情報です。正確な確認のためオペレーターに接続できます。'
         : '개인 이용권 만료일이나 결제 상태는 계정 확인이 필요한 정보입니다. 정확한 확인이 필요하시면 상담사에게 연결해드릴게요.';
   const hadSchemaLeak =
-    /listPriceKrw|salePriceKrw|durationDays|creditAmount|isLifetime|saleOk|\bPASS_\d|\bCREDIT_\d|\bname\s*=|\bid\s*=/i.test(
+    /listPriceKrw|salePriceKrw|durationDays|creditAmount|isLifetime|saleOk|\bPASS_\d|\bCREDIT_\d|\bname\s*=|\bid\s*=|\bplan\s*=\s*trial|\bstatus\s*=\s*active|\blicense_\w+\s*=/i.test(
       raw
     );
   const hadMetaLeak =
@@ -1098,12 +1105,16 @@ function sanitizeUserFacingText(text, locale = 'ko') {
     .replace(/cannot be confirmed from (public )?docs?[^.]*\./gi, '');
   out = out.replace(FORBIDDEN_USER_FACING_RE, '');
   out = out.replace(SCHEMA_FIELD_LEAK_RE, '');
+  out = out.replace(ACCOUNT_FIELD_LEAK_RE, '');
   out = out.replace(INTERNAL_PRODUCT_ID_RE, '');
   out = out.replace(META_INSTRUCTION_LEAK_RE, '');
   out = out
     .replace(/\bname\s*=\s*[^\s|,]*/gi, '')
     .replace(/\bid\s*=\s*[^\s|,]*/gi, '')
     .replace(/\bcredits\s*=\s*\d*/gi, '')
+    .replace(/\bplan\s*=\s*[^\s|,]*/gi, '')
+    .replace(/\bstatus\s*=\s*[^\s|,]*/gi, '')
+    .replace(/\blicense_\w+\s*=\s*[^\s|,]*/gi, '')
     .replace(/\(\s*\)/g, '')
     .replace(/\|\s*/g, ' ')
     .replace(/^\s*[|\-–•]\s*$/gm, '')
@@ -1113,10 +1124,22 @@ function sanitizeUserFacingText(text, locale = 'ko') {
     .replace(/\s+([.。,，])/g, '$1')
     .trim();
   out = sanitizeCustomerAnswer(out);
+
+  // Never claim admin-only actions were completed by the AI.
+  if (ADMIN_ONLY_ACTION_CLAIM_RE.test(out)) {
+    ADMIN_ONLY_ACTION_CLAIM_RE.lastIndex = 0;
+    out =
+      locale === 'en'
+        ? 'That needs an official support agent (deposit confirmation, manual grant, refund, license restore, or account change). I can help you open an official ticket.'
+        : locale === 'ja'
+          ? '入金確認・手動付与・返金・ライセンス復旧・アカウント変更は公式サポート担当が対応します。公式チケット作成をご案内できます。'
+          : '입금 확인·수동 지급·환불·라이선스 복구·계정 변경은 공식 상담사가 처리합니다. 공식 1:1 문의로 연결해 드릴게요.';
+  }
+
   // If schema/instruction residue remains, fall back to a safe generic line.
   if (
-    /\b(listPriceKrw|durationDays|saleOk|isLifetime|PASS_\d|CREDIT_\d|권위\s*소스|authoritative)\b/i.test(out) ||
-    /\b(name|id|credits)\s*=/i.test(out)
+    /\b(listPriceKrw|durationDays|saleOk|isLifetime|PASS_\d|CREDIT_\d|권위\s*소스|authoritative|license_plan|license_status)\b/i.test(out) ||
+    /\b(name|id|credits|plan|status|license_\w+)\s*=/i.test(out)
   ) {
     out =
       locale === 'en'
@@ -1127,6 +1150,70 @@ function sanitizeUserFacingText(text, locale = 'ko') {
   }
   if (!out && hadInternal) out = personalNeedAccount;
   return out;
+}
+
+async function loadPurchaseMethodsPassage(db, locale = 'ko') {
+  const loc = locale || 'ko';
+  let bankEnabled = false;
+  let bankLine = '';
+  try {
+    const bankTransfer = require('./bankTransfer');
+    const loaded = await bankTransfer.loadSettings(db);
+    const s = loaded.settings || {};
+    bankEnabled = s.enabled === true && !!(s.bankName && s.accountNumber && s.accountHolder);
+    if (bankEnabled) {
+      bankLine =
+        loc === 'en'
+          ? 'Korea also offers official bank transfer when enabled in ops settings (exact amount; depositor name must match; confirmation via official support).'
+          : loc === 'ja'
+            ? '韓国向けに公式口座振込が有効な場合のみ案内できます（正確な金額・名義一致・公式サポートで確認）。'
+            : '한국 구매 페이지에서 공식 계좌이체가 활성화된 경우 KakaoPay·카드와 함께 이용할 수 있습니다. 안내된 금액을 정확히 입금하고 입금자명을 맞춰 주세요. 입금 확인은 공식 1:1 문의/신청으로 진행됩니다.';
+    }
+  } catch (_) {
+    bankEnabled = false;
+  }
+  const text =
+    loc === 'en'
+      ? [
+          'Purchase methods by site language:',
+          '- Korean purchase page: KakaoPay / cards' + (bankEnabled ? ' + official bank transfer (if enabled).' : '.'),
+          '- English / Japanese purchase pages: PayPal only (no KakaoPay or bank transfer UI).',
+          bankLine,
+          'Never invent prices. Link users to the locale purchase page. Admin-only work (deposit confirm, refund, manual grant) requires official support — AI cannot complete those.'
+        ]
+          .filter(Boolean)
+          .join('\n')
+      : loc === 'ja'
+        ? [
+            '購入方法（サイト言語別）:',
+            '- 韓国の購入ページ: KakaoPay / カード' + (bankEnabled ? ' + 公式口座振込（有効時）。' : '。'),
+            '- 英語・日本語の購入ページ: PayPalのみ（KakaoPay・口座振込UIなし）。',
+            bankLine,
+            '価格を創作しないでください。ロケールの購入ページへ案内してください。入金確認・返金・手動付与は公式サポートのみです。'
+          ]
+            .filter(Boolean)
+            .join('\n')
+        : [
+            '구매 수단 (사이트 언어 기준):',
+            '- 한국어 구매 페이지: 카카오페이/카드' + (bankEnabled ? ' + 공식 계좌이체(활성화된 경우).' : '.'),
+            '- 영어/일본어 구매 페이지: PayPal만 (카카오페이·계좌이체 UI 없음).',
+            bankLine,
+            '가격을 임의로 만들지 마세요. 해당 언어 구매 페이지로 안내하세요. 입금 확인·환불·수동 지급은 공식 1:1 문의에서만 처리됩니다.'
+          ]
+            .filter(Boolean)
+            .join('\n');
+  return {
+    id: 'live-purchase-methods',
+    priority: 1,
+    title: loc === 'en' ? 'Purchase methods' : loc === 'ja' ? '購入方法' : '구매 수단',
+    href: loc === 'en' ? '/en/purchase.html' : loc === 'ja' ? '/ja/purchase.html' : '/purchase.html',
+    keywords: ['purchase', 'payment', 'paypal', 'kakaopay', 'bank', '계좌', '결제'],
+    text,
+    score: 28,
+    visibility: 'public',
+    featureStatus: 'production',
+    bankTransferEnabled: bankEnabled
+  };
 }
 
 async function loadLiveCatalogPassages(db, question, locale = 'ko') {
@@ -1157,12 +1244,13 @@ async function loadLiveCatalogPassages(db, question, locale = 'ko') {
     });
 
     // Context for the model: customer-safe list ONLY. Meta rules live in the system prompt.
+    const methods = await loadPurchaseMethodsPassage(db, loc);
     return [
       {
         id: safeProducts.length ? 'live-catalog' : 'live-catalog-empty',
         priority: 1,
         title: loc === 'en' ? 'Current plans for sale' : loc === 'ja' ? '現在の販売商品' : '현재 판매 상품',
-        href: '/purchase.html',
+        href: loc === 'en' ? '/en/purchase.html' : loc === 'ja' ? '/ja/purchase.html' : '/purchase.html',
         keywords: [],
         text: customerText,
         score: 30,
@@ -1170,11 +1258,16 @@ async function loadLiveCatalogPassages(db, question, locale = 'ko') {
         featureStatus: 'production',
         customerSafeProducts: safeProducts,
         sevenDayNote: !!sevenDayNote
-      }
+      },
+      methods
     ];
   } catch (err) {
     console.warn('loadLiveCatalogPassages', err && err.message);
-    return [];
+    try {
+      return [await loadPurchaseMethodsPassage(db, locale || 'ko')];
+    } catch (_) {
+      return [];
+    }
   }
 }
 
@@ -1253,6 +1346,10 @@ async function handleSupportAiReply(db, user, ticketId, { debug = false } = {}) 
   const ticket = snap.data() || {};
   if (ticket.uid !== user.uid) throw Object.assign(new Error('Forbidden'), { status: 403 });
 
+  // Official human-support tickets never receive AI auto-replies.
+  if (String(ticket.channel || '') === 'official') {
+    return { ok: true, skipped: true, reason: 'official_channel' };
+  }
   const mode = ticket.conversationMode || MODE.AI;
   if (mode === MODE.HUMAN || mode === MODE.WAITING || mode === MODE.CLOSED || ticket.status === 'closed') {
     return { ok: true, skipped: true, reason: 'not_ai_mode' };

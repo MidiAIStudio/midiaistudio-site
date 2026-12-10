@@ -94,6 +94,7 @@
         <button type="button" class="admin-nav-item" data-admin-nav="pricing" data-admin-tab="pricing">가격·상품</button>
         <button type="button" class="admin-nav-item" data-admin-nav="push">알림 전송 설정</button>
         <button type="button" class="admin-nav-item" data-admin-nav="settlement">정산 설정</button>
+        <button type="button" class="admin-nav-item" data-admin-nav="bankTransfer">계좌이체</button>
       </nav>
       <div class="admin-sidebar-theme" data-i18n-skip>
         <label class="admin-sidebar-theme-label" for="adminThemeSelect">테마</label>
@@ -937,6 +938,64 @@
               </section>
             </section>
 
+            <section class="admin-push-section" id="adminBankTransferSection" hidden>
+              <div class="admin-section-head">
+                <div>
+                  <h3>계좌이체 (KO)</h3>
+                  <p class="admin-page-lead muted">공식 계좌·허용 상품·입금 확인·지급. 신청만으로 자동 지급되지 않습니다.</p>
+                </div>
+                <div class="admin-pricing-actions">
+                  <button type="button" class="secondary mini-btn" id="adminBankTransferReloadBtn">새로고침</button>
+                  <button type="button" class="primary mini-btn" id="adminBankTransferSaveBtn">설정 저장</button>
+                </div>
+              </div>
+              <div id="adminBankTransferMsg" class="admin-flash hidden"></div>
+              <section class="admin-push-card">
+                <h4>운영 설정</h4>
+                <div class="admin-settlement-form">
+                  <label class="admin-settlement-row" for="adminBankEnabled">
+                    <span>계좌이체 활성화</span>
+                    <input type="checkbox" id="adminBankEnabled">
+                  </label>
+                  <label class="admin-settlement-row" for="adminBankName">
+                    <span>은행</span>
+                    <input id="adminBankName" type="text" value="카카오뱅크">
+                  </label>
+                  <label class="admin-settlement-row" for="adminBankAccount">
+                    <span>계좌번호</span>
+                    <input id="adminBankAccount" type="text" value="3333-37-8700109">
+                  </label>
+                  <label class="admin-settlement-row" for="adminBankHolder">
+                    <span>예금주</span>
+                    <input id="adminBankHolder" type="text" value="MidiAIStudio">
+                  </label>
+                  <label class="admin-settlement-row" for="adminBankAllowed">
+                    <span>허용 상품 ID</span>
+                    <input id="adminBankAllowed" type="text" placeholder="PASS_7D,PASS_30D,PASS_90D,LIFETIME">
+                  </label>
+                  <label class="admin-settlement-row" for="adminBankCopy">
+                    <span>구매 안내 문구</span>
+                    <textarea id="adminBankCopy" rows="4"></textarea>
+                  </label>
+                </div>
+              </section>
+              <section class="admin-push-card">
+                <h4>입금 신청 목록</h4>
+                <div class="admin-list-toolbar">
+                  <select id="adminBankTransferStatusFilter" aria-label="상태">
+                    <option value="all">전체</option>
+                    <option value="deposit_pending">입금 대기</option>
+                    <option value="deposit_confirmed">입금 확인</option>
+                    <option value="completed">지급 완료</option>
+                    <option value="grant_failed">지급 실패</option>
+                    <option value="unverifiable">미확인</option>
+                    <option value="cancelled">취소</option>
+                  </select>
+                </div>
+                <div id="adminBankTransferList" class="admin-table-wrap"><p class="muted small">불러오는 중...</p></div>
+              </section>
+            </section>
+
             <section class="admin-content-section" id="adminContentSection" hidden>
               <div class="admin-page-tabs" id="adminCmsTabs" role="tablist" aria-label="콘텐츠 종류">
                 <button type="button" class="admin-page-tab is-active" data-cms-tab="notices">공지사항</button>
@@ -1037,6 +1096,11 @@
               </div>
               <div class="admin-list-toolbar">
                 <input id="adminTicketSearch" class="search-input compact" placeholder="문의 검색" aria-label="문의 검색">
+                <select id="adminTicketChannel" aria-label="채널">
+                  <option value="official" selected>공식 문의</option>
+                  <option value="ai">AI 세션</option>
+                  <option value="all">전체</option>
+                </select>
                 <select id="adminTicketCategory" aria-label="유형"><option value="all">유형: 전체</option></select>
                 <select id="adminTicketDate" aria-label="기간">
                   <option value="all">전체 기간</option>
@@ -1075,13 +1139,14 @@
     <div class="footer-copy">© <span id="year"></span> MidiAI Studio</div>
   </footer>
   <script>window.MIDIAI_BASE_PATH='./';</script>
-  <script src="./assets/js/admin-nav.js?v=settlement-1"></script>
+  <script src="./assets/js/admin-nav.js?v=bank-transfer-1"></script>
   <script type="module" src="./assets/js/config.js?v=admin-access-1"></script>
-  <script type="module" src="./assets/js/app.js?v=qa-secret-admin-1"></script>
+  <script type="module" src="./assets/js/app.js?v=bank-transfer-ai-split-1"></script>
   <script type="module" src="./assets/js/pricing-admin.js?v=purchase-license-orchestra-1"></script>
-  <script type="module" src="./assets/js/admin-console.js?v=welcome-pass-1"></script>
+  <script type="module" src="./assets/js/admin-console.js?v=bank-transfer-1"></script>
   <script type="module" src="./assets/js/admin-welcome-benefit.js?v=welcome-ui-5"></script>
   <script type="module" src="./assets/js/admin-push.js?v=push-1"></script>
   <script type="module" src="./assets/js/admin-settlement.js?v=settlement-1"></script>
+  <script type="module" src="./assets/js/admin-bank-transfer.js?v=bank-transfer-1"></script>
 </body>
 </html>

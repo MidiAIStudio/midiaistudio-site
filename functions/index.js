@@ -2369,15 +2369,27 @@ exports.notifyAdminOnInquiryCreate = functionsV1
   .onCreate(async (snap, context) => {
     const ticketId = context.params.ticketId;
     try {
-      // Most AI-chat tickets are created in MODE.AI.
-      // Only notify when the ticket is already in counselor-request mode.
+      // Official human tickets notify. Pure AI chat sessions never notify admins.
       const data = snap.data() || {};
-      if (data.conversationMode !== SUPPORT_AI_WAITING_MODE) {
+      const channel = String(data.channel || '');
+      if (channel === 'ai') {
         console.log(JSON.stringify({
           tag: '[ADMIN_NOTIFY]',
-          stage: 'create_skip_not_waiting',
+          stage: 'create_skip_ai_channel',
+          ticketId
+        }));
+        return null;
+      }
+      const isOfficial =
+        channel === 'official' ||
+        data.conversationMode === SUPPORT_AI_WAITING_MODE;
+      if (!isOfficial) {
+        console.log(JSON.stringify({
+          tag: '[ADMIN_NOTIFY]',
+          stage: 'create_skip_not_official',
           ticketId,
-          mode: data.conversationMode || null
+          mode: data.conversationMode || null,
+          channel: channel || null
         }));
         return null;
       }
@@ -2563,6 +2575,22 @@ exports.supportAiHandoffSummary = onRequestV2(
   supportAiHandlers.supportAiHandoffSummary
 );
 
+const { createHandlers: createSupportOfficialHandlers } = require('./supportOfficial');
+const supportOfficialHandlers = createSupportOfficialHandlers({
+  cors,
+  requireUser,
+  callLlm: null
+});
+exports.supportCreateOfficialFromAi = onRequestV2(
+  {
+    secrets: [openaiApiKey],
+    timeoutSeconds: 60,
+    memory: '256MiB',
+    invoker: 'public'
+  },
+  supportOfficialHandlers.supportCreateOfficialFromAi
+);
+
 const { createSupportCloseHandlers } = require('./supportTicketClose');
 const supportCloseHandlers = createSupportCloseHandlers({ db, cors, requireUser });
 exports.supportCloseTicket = onRequestV2(
@@ -2573,6 +2601,17 @@ exports.supportCloseTicket = onRequestV2(
   },
   supportCloseHandlers.supportCloseTicket
 );
+
+const bankTransfer = require('./bankTransfer');
+const bankTransferHandlers = bankTransfer.createHandlers({
+  cors,
+  requireUser,
+  requireAdmin,
+  loadRegionCharge
+});
+exports.getBankTransferPublicConfig = functions.https.onRequest(bankTransferHandlers.getBankTransferPublicConfig);
+exports.createBankTransferRequest = functions.https.onRequest(bankTransferHandlers.createBankTransferRequest);
+exports.manageBankTransferAdmin = functions.https.onRequest(bankTransferHandlers.manageBankTransferAdmin);
 
 /**
  * PortOne webhook. Signature is checked when PORTONE_WEBHOOK_SECRET is set.

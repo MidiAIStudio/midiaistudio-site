@@ -292,7 +292,9 @@ service cloud.firestore {
       allow create: if signedIn()
         && request.resource.data.uid == request.auth.uid
         && (!('conversationMode' in request.resource.data)
-          || request.resource.data.conversationMode in ['ai', 'waiting_human', 'human', 'closed']);
+          || request.resource.data.conversationMode in ['ai', 'waiting_human', 'human', 'closed'])
+        && (!('channel' in request.resource.data)
+          || request.resource.data.channel in ['ai', 'official']);
 
       allow read: if isAdmin()
         || (signedIn() && resource.data.uid == request.auth.uid);
@@ -303,7 +305,7 @@ service cloud.firestore {
         || (signedIn()
           && resource.data.uid == request.auth.uid
           && !request.resource.data.diff(resource.data).affectedKeys()
-            .hasAny(['aiSummary', 'aiSummaryUpdatedAt', 'humanAssignedUid', 'humanAssignedAt'])
+            .hasAny(['aiSummary', 'aiSummaryUpdatedAt', 'aiIntakeSummary', 'humanAssignedUid', 'humanAssignedAt', 'channel', 'linkedAiSessionId', 'linkedBankTransferRequestId', 'bankTransferRequestId', 'bankTransferFields', 'handedOffToTicketId'])
           && (
             !('conversationMode' in request.resource.data.diff(resource.data).affectedKeys())
             || request.resource.data.conversationMode in ['ai', 'waiting_human', 'closed']
@@ -431,6 +433,18 @@ service cloud.firestore {
       allow read, write: if false;
     }
     match /adminSettlementSettings/{id} {
+      allow read, write: if false;
+    }
+    match /bankTransferSettings/{id} {
+      allow read, write: if false;
+    }
+    match /bankTransferSettingsAudit/{id} {
+      allow read, write: if false;
+    }
+    match /bankTransferDedup/{id} {
+      allow read, write: if false;
+    }
+    match /supportHandoffDedup/{id} {
       allow read, write: if false;
     }
     match /adminPushLogs/{id} {

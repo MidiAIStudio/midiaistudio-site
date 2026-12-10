@@ -13,7 +13,8 @@
     pricing: 'adminPricingSection',
     content: 'adminContentSection',
     push: 'adminPushSection',
-    settlement: 'adminSettlementSection'
+    settlement: 'adminSettlementSection',
+    bankTransfer: 'adminBankTransferSection'
   };
   var TITLES = {
     home: '홈',
@@ -25,7 +26,8 @@
     pricing: '가격·상품',
     content: '콘텐츠',
     push: '알림 전송 설정',
-    settlement: '정산 설정'
+    settlement: '정산 설정',
+    bankTransfer: '계좌이체'
   };
   var CRM_TITLES = { members: '회원', license: '라이선스', orders: '결제' };
 

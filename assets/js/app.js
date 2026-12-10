@@ -1,5 +1,5 @@
 import { applyGuidesI18n } from './guides-i18n.js?v=20260720-drop-zone';
-import { initSupportChat, applySupportChatBranding } from './support-chat.js?v=support-chat-rate-purge-1';
+import { initSupportChat, applySupportChatBranding } from './support-chat.js?v=bank-transfer-ai-split-1';
 import { initTheme, readPreference, setThemePreference } from './theme.js?v=theme-2';
 import {
   ensurePricing,
@@ -2230,8 +2230,7 @@ function applyPurchaseModeUi(){
       lead.textContent = pt.heroLead || '';
     }
   }
-  const bank = $('bankTransferNotice');
-  if(bank) bank.classList.toggle('hidden', locked || points || lang !== 'ko');
+  updateBankTransferAmount();
   const owned = $('purchaseLifetimeNotice');
   if(owned){
     owned.hidden = !locked;
@@ -2390,6 +2389,7 @@ function restorePassCatalogSession(){
 async function initPurchasePoints(){
   if(!isPurchasePage) return;
   bindPurchaseModeUi();
+  bindBankTransferPurchaseUi();
   // Warm caches only — do not mark storefront ready (avoids session→stale-API→Firestore card-count flash).
   restorePassCatalogSession();
   applyPurchaseModeUi(); // loader until Firestore SoT
@@ -2486,6 +2486,15 @@ function ensurePurchaseModal(){
     } else if(kind === 'pay'){
       if(kakaoPayInFlight) return;
       window.midiaiKakaoPay && window.midiaiKakaoPay();
+    } else if(kind === 'bank'){
+      closePurchaseConfirmModal();
+      const panel = $('bankTransferNotice');
+      if(panel){
+        panel.classList.remove('hidden');
+        try{ panel.open = true; }catch(_){}
+        updateBankTransferAmount();
+        panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
     }
   });
   document.body.appendChild(wrap);
@@ -2623,6 +2632,9 @@ function openPurchaseConfirmModal(){
         <span class="kakao-mark">pay</span><strong>${esc(payLabel)}</strong>
       </button>`
     : '';
+  const bankPayHtml = (purchaseUsesKakao() && bankTransferEnabledForSelectedProduct())
+    ? `<button type="button" class="secondary purchase-bank-btn" data-purchase-modal="bank">계좌이체로 구매</button>`
+    : '';
   const paypalPane = paypalCheckout
     ? `<div class="purchase-modal-paypal-pane">
         <p class="purchase-modal-paypal-amount">${esc(priceText)}</p>
@@ -2643,6 +2655,7 @@ function openPurchaseConfirmModal(){
     ${paypalPane}
     <div class="purchase-modal-actions">
       ${kakaoPayHtml}
+      ${bankPayHtml}
       <button type="button" class="ghost purchase-modal-cancel" data-purchase-modal="cancel">${esc(pt.cancel)}</button>
     </div>`;
   if(paypalCheckout){
@@ -2766,15 +2779,121 @@ function purchaseCurrency(){
   if(isKoreanCheckout()) return 'KRW';
   return 'USD';
 }
+let bankTransferPublicConfig = null;
+let bankTransferConfigLoaded = false;
+let bankTransferSubmitInFlight = false;
+
+async function loadBankTransferPublicConfig(){
+  if(!isPurchasePage || !isKoreanCheckout()) return null;
+  try{
+    const data = await callFunctionJsonFallback(['getBankTransferPublicConfig'], {});
+    bankTransferPublicConfig = data?.settings || null;
+    bankTransferConfigLoaded = true;
+    return bankTransferPublicConfig;
+  }catch(err){
+    console.warn('bankTransfer config', err);
+    bankTransferPublicConfig = null;
+    bankTransferConfigLoaded = true;
+    return null;
+  }
+}
+
+function bankTransferEnabledForSelectedProduct(){
+  const cfg = bankTransferPublicConfig;
+  if(!cfg || cfg.enabled !== true) return false;
+  if(!cfg.bankName || !cfg.accountNumber || !cfg.accountHolder) return false;
+  const pid = String(selectedPurchaseId || '').toUpperCase();
+  const allowed = Array.isArray(cfg.allowedProductIds) ? cfg.allowedProductIds.map((x)=>String(x).toUpperCase()) : [];
+  if(allowed.length && pid && !allowed.includes(pid)) return false;
+  // Primarily plan/subscription — credit packs only if settings allow
+  if(/^CREDIT_|^MIRELO_CREDIT_/.test(pid) && cfg.allowCreditProducts !== true) return false;
+  return true;
+}
+
 function updateBankTransferAmount(){
   const labelEl = $('bankTransferAmountLabel');
   const amountEl = $('bankTransferAmount');
-  if(!labelEl && !amountEl) return;
+  const bank = $('bankTransferNotice');
+  const cfg = bankTransferPublicConfig;
+  const show = isPurchasePage && isKoreanCheckout() && !purchaseActionsLocked() && !isPointCheckout()
+    && bankTransferEnabledForSelectedProduct();
+  if(bank) bank.classList.toggle('hidden', !show);
+  if(!show) return;
   const ctx = purchaseCheckout();
   const discountOn = isDiscountCampaignActive();
-  // Charge amount always comes from admin salePrice; label flips with campaign.
-  if(labelEl) labelEl.textContent = discountOn ? '할인금액' : '금액';
+  if(labelEl) labelEl.textContent = discountOn ? '입금 금액(할인)' : '입금 금액';
   if(amountEl) amountEl.textContent = ctx.displaySale || purchaseDisplayPrice();
+  if($('bankTransferBankName')) $('bankTransferBankName').textContent = cfg?.bankName || '-';
+  if($('bankTransferAccountNumber')) $('bankTransferAccountNumber').textContent = cfg?.accountNumber || '-';
+  if($('bankTransferAccountHolder')) $('bankTransferAccountHolder').textContent = cfg?.accountHolder || '-';
+  if($('bankTransferUserCopy')) $('bankTransferUserCopy').textContent = cfg?.userCopyKo || '';
+}
+
+function bindBankTransferPurchaseUi(){
+  if(!isPurchasePage || document.body.dataset.bankTransferBound === '1') return;
+  document.body.dataset.bankTransferBound = '1';
+  $('bankTransferCopyBtn')?.addEventListener('click', async ()=>{
+    const text = String($('bankTransferAccountNumber')?.textContent || '').trim();
+    if(!text) return;
+    try{
+      await navigator.clipboard.writeText(text);
+      const msg = $('bankTransferFormMsg');
+      if(msg){ msg.textContent = '계좌번호가 복사되었습니다.'; msg.style.color = '#8ff3c5'; }
+    }catch{
+      const msg = $('bankTransferFormMsg');
+      if(msg){ msg.textContent = '복사에 실패했습니다. 계좌번호를 직접 선택해 주세요.'; msg.style.color = '#ff9aac'; }
+    }
+  });
+  $('bankTransferSubmitBtn')?.addEventListener('click', ()=>submitBankTransferRequest().catch(console.error));
+  loadBankTransferPublicConfig().then(()=>updateBankTransferAmount()).catch(()=>{});
+}
+
+async function submitBankTransferRequest(){
+  if(bankTransferSubmitInFlight) return;
+  if(!currentUser){
+    showFormMsg?.('need_login', false);
+    $('loginBtn')?.click();
+    return;
+  }
+  if(!bankTransferEnabledForSelectedProduct()){
+    const msg = $('bankTransferFormMsg');
+    if(msg){ msg.textContent = '계좌이체를 사용할 수 없습니다.'; msg.style.color = '#ff9aac'; }
+    return;
+  }
+  const depositorName = String($('bankTransferDepositor')?.value || '').trim();
+  const depositAt = String($('bankTransferDepositAt')?.value || '').trim();
+  const msg = $('bankTransferFormMsg');
+  if(!depositorName || !depositAt){
+    if(msg){ msg.textContent = '입금자명과 입금 일시를 입력해 주세요.'; msg.style.color = '#ff9aac'; }
+    return;
+  }
+  const btn = $('bankTransferSubmitBtn');
+  bankTransferSubmitInFlight = true;
+  if(btn) btn.disabled = true;
+  try{
+    const clientRequestId = `bt_${currentUser.uid}_${selectedPurchaseId}_${depositorName}_${depositAt}`.replace(/\s+/g,'_').slice(0, 80);
+    const result = await callFunctionJson('createBankTransferRequest', {
+      productId: selectedPurchaseId,
+      depositorName,
+      depositAt,
+      clientRequestId
+    });
+    if(!result?.ok && !result?.requestId){
+      throw new Error(result?.message || '신청에 실패했습니다.');
+    }
+    if(msg){
+      msg.textContent = `신청이 접수되었습니다. (ID: ${result.requestId || result.orderId || ''})`;
+      msg.style.color = '#8ff3c5';
+    }
+    if(result.ticketId){
+      setTimeout(()=>{ location.href = `./my-tickets.html?open=${encodeURIComponent(result.ticketId)}`; }, 700);
+    }
+  }catch(err){
+    if(msg){ msg.textContent = err.message || '신청에 실패했습니다.'; msg.style.color = '#ff9aac'; }
+  }finally{
+    bankTransferSubmitInFlight = false;
+    if(btn) btn.disabled = false;
+  }
 }
 function applyPurchaseSellGate(){
   if(!isPurchasePage) return;
@@ -3137,8 +3256,6 @@ function updatePurchaseI18n(){
   }
   if($('purchaseBenefitList')) $('purchaseBenefitList').innerHTML = t.benefits.map(x=>`<li>${esc(x)}</li>`).join('');
   if($('purchaseAccountTitle')) $('purchaseAccountTitle').textContent = t.accountTitle;
-  const bank = $('bankTransferNotice');
-  if(bank) bank.classList.toggle('hidden', lang !== 'ko');
   updateBankTransferAmount();
   const note = document.querySelector('.purchase-final-note');
   if(note){
@@ -5676,16 +5793,31 @@ const TICKET_CATEGORIES=[
   {value:'login',labelKey:'cat_login'},
   {value:'license',labelKey:'cat_license'},
   {value:'payment',labelKey:'cat_payment'},
+  {value:'bank_transfer',labelKey:'cat_bank_transfer'},
   {value:'bug',labelKey:'cat_bug'},
   {value:'feature',labelKey:'cat_feature'},
   {value:'other',labelKey:'cat_other'},
 ];
+function isOfficialSupportTicket(t){
+  if(!t) return false;
+  if(t.channel === 'official') return true;
+  if(t.channel === 'ai') return false;
+  // Legacy mixed threads: human/waiting or answered count as official
+  const mode = String(t.conversationMode || '').toLowerCase();
+  if(mode === 'waiting_human' || mode === 'human') return true;
+  if(String(t.status || '') === 'answered') return true;
+  if(t.humanAssignedUid || t.linkedAiSessionId || t.bankTransferRequestId) return true;
+  // Legacy pure AI (never handed off) — exclude from official lists
+  if(mode === 'ai' || mode === 'closed' || !mode) return false;
+  return true;
+}
 function supportLocaleText(){
   if(lang === 'en') return {
     title:'1:1 Support',
     desc:'Only you and the admin can view this ticket. Please sign in first.',
     guideTitle:'Before you contact us',
     guide:[
+      'Official 1:1 tickets are handled by human agents only (separate from the AI assistant).',
       'Tickets and replies are private — visible only to you and the admin.',
       'We usually reply within 1–2 business days, in order received.',
       'For login, license, or payment issues, include your Google account email.',
@@ -5716,6 +5848,7 @@ function supportLocaleText(){
     cat_login:'Login / Account',
     cat_license:'License',
     cat_payment:'Payment / Refund',
+    cat_bank_transfer:'Bank transfer deposit',
     cat_bug:'Bug / Error',
     cat_feature:'Feature question',
     cat_other:'Other',
@@ -5738,6 +5871,7 @@ function supportLocaleText(){
     desc:'問い合わせ内容は作成者と管理者のみ閲覧できます。ログイン後に作成してください。',
     guideTitle:'お問い合わせ前のご案内',
     guide:[
+      '公式1:1サポートは担当者のみが対応します（AIアシスタントとは別です）。',
       '問い合わせと返信は作成者と管理者のみ閲覧できる非公開掲示板です。',
       '平日基準で1〜2営業日以内に順次返信します。',
       'ログイン・ライセンス・決済のご質問はGoogleアカウントのメールをご確認ください。',
@@ -5768,6 +5902,7 @@ function supportLocaleText(){
     cat_login:'ログイン/アカウント',
     cat_license:'ライセンス',
     cat_payment:'決済/返金',
+    cat_bank_transfer:'口座振込の入金確認',
     cat_bug:'不具合/バグ',
     cat_feature:'機能について',
     cat_other:'その他',
@@ -5790,6 +5925,7 @@ function supportLocaleText(){
     desc:'문의 내용은 작성자와 관리자만 볼 수 있습니다. 로그인 후 작성해주세요.',
     guideTitle:'문의 전 안내',
     guide:[
+      '공식 1:1 문의는 상담사만 응대합니다 (AI 자동 상담과 별도).',
       '문의와 답변은 작성자와 관리자만 볼 수 있는 비공개 게시판입니다.',
       '평일 기준 1~2영업일 내 답변을 드리며, 순차적으로 처리됩니다.',
       '로그인·라이선스·결제 문의는 Google 계정 이메일을 꼭 확인해주세요.',
@@ -5820,6 +5956,7 @@ function supportLocaleText(){
     cat_login:'로그인/계정',
     cat_license:'라이선스',
     cat_payment:'결제/환불',
+    cat_bank_transfer:'계좌이체 입금 확인',
     cat_bug:'오류/버그',
     cat_feature:'기능 문의',
     cat_other:'기타',
@@ -6472,7 +6609,9 @@ function focusTicketReplySection(root=document){
 }
 
 function hasUnreadAdminTicket(t){
-  return !!(t && t.adminRead === false);
+  if(!t || t.adminRead !== false) return false;
+  // Pure AI sessions must never inflate official unanswered counts
+  return isOfficialSupportTicket(t);
 }
 function adminTicketFocusHref(ticketId){
   const base = window.MIDIAI_BASE_PATH || './';
@@ -6639,7 +6778,8 @@ async function createTicket(e){
       displayName:currentUser.displayName||'',
       category,appVersion,os,
       title,content,status:'open',private:true,attachments:[],
-      conversationMode:'ai',
+      channel:'official',
+      conversationMode:'waiting_human',
       lastMessage:content,
       lastMessageAt:serverTimestamp(),
       lastSender:'user',
@@ -6653,7 +6793,7 @@ async function createTicket(e){
     if(uploaded.length){
       await updateDoc(doc(db,'supportTickets',ref.id),{attachments:uploaded,updatedAt:serverTimestamp()});
     }
-    try{ await callFunctionJsonFallback(['supportAiReply'], { ticketId: ref.id }); }catch(err){ console.warn('supportAiReply', err); }
+    // Official tickets are human-only — never call supportAiReply here.
     $('ticketTitle').value='';
     $('ticketContent').value='';
     if($('ticketAppVersion')) $('ticketAppVersion').value='';
@@ -6667,10 +6807,12 @@ async function createTicket(e){
 }
 function showFormMsg(key,ok=true){ const el=$('ticketFormMsg'); if(el){ el.textContent=tr(key)===key?key:tr(key); el.style.color=ok?'#8ff3c5':'#ff9aac'; } }
 function statusBadge(st, row){
-  if(row && row.conversationMode){
-    const mode=String(row.conversationMode).toLowerCase();
-    if(mode==='waiting_human') return `<span class="badge mode-waiting">상담사 요청</span>`;
+  if(row && isOfficialSupportTicket(row)){
+    const mode=String(row.conversationMode||'').toLowerCase();
+    if(mode==='waiting_human') return `<span class="badge mode-waiting">상담 대기</span>`;
     if(mode==='human') return `<span class="badge mode-human">상담중</span>`;
+  } else if(row && row.conversationMode){
+    const mode=String(row.conversationMode).toLowerCase();
     if(mode==='ai' && String(row.status||'open')!=='closed') return `<span class="badge mode-ai">AI 상담중</span>`;
   }
   const key=st==='answered'?'answered':st==='closed'?'closed':'open';
@@ -6686,11 +6828,14 @@ function ticketShell(t, detail=false, admin=false){
   ].join('');
   if(detail){
     const form=(admin||detail)?`<form class="reply-form hub-reply-form" data-ticket="${esc(t.id)}"><input placeholder="${esc(tr('reply_placeholder'))}" required><button class="primary" type="submit">${tr('submit')}</button></form>`:'';
-    const handoff=(!admin && detail && t.status!=='closed' && t.conversationMode!=='waiting_human' && t.conversationMode!=='human')
-      ? `<button type="button" class="secondary mini-btn" data-ticket-handoff="${esc(t.id)}">상담사 연결</button>` : '';
-    const actions=canManage?`<div class="post-actions hub-post-actions">${handoff}<button class="secondary mini-btn" data-ticket-edit="${esc(t.id)}">${tr('edit')}</button><button class="secondary mini-btn" data-ticket-close="${esc(t.id)}">${tr('close')}</button><button class="secondary mini-btn danger-btn" data-ticket-delete="${esc(t.id)}">${tr('del')}</button></div>`:`<div class="post-actions hub-post-actions">${handoff}</div>`;
-    const summary = t.aiSummary ? `<div class="admin-ticket-ai-summary"><b>AI 상담 요약</b>\n${esc(t.aiSummary)}</div>` : '';
-    return `<article class="hub-post-detail"><div class="post-card-head"><div class="post-kicker">1:1 문의</div><h1>${esc(t.title||'')}</h1><div class="post-meta-grid"><span>${statusBadge(t.status,t)}</span><span><em>작성일</em><b>${esc(fmtShortDate(t.createdAt))}</b></span>${metaExtra}</div></div>${summary}<div class="post-body-content hub-post-body">${nl2br(t.content||'')}</div>${ticketAttachmentsHtml(t.attachments)}${actions}<section class="hub-replies-panel" id="ticketReplies"><h3>대화</h3><div class="ticket-replies hub-reply-list" data-replies="${esc(t.id)}"></div>${form}</section></article>`;
+    const actions=canManage?`<div class="post-actions hub-post-actions"><button class="secondary mini-btn" data-ticket-edit="${esc(t.id)}">${tr('edit')}</button><button class="secondary mini-btn" data-ticket-close="${esc(t.id)}">${tr('close')}</button><button class="secondary mini-btn danger-btn" data-ticket-delete="${esc(t.id)}">${tr('del')}</button></div>`:`<div class="post-actions hub-post-actions"></div>`;
+    const summary = (t.aiIntakeSummary || t.aiSummary)
+      ? `<div class="admin-ticket-ai-summary"><b>AI 상담 연계 요약</b>\n${esc(t.aiIntakeSummary || t.aiSummary)}${t.linkedAiSessionId ? `\n(참조 세션: ${esc(t.linkedAiSessionId)})` : ''}</div>`
+      : '';
+    const bankBlock = t.bankTransferFields
+      ? `<div class="admin-ticket-ai-summary"><b>계좌이체 입금 확인</b>\n신청 ID: ${esc(t.bankTransferFields.requestId||t.bankTransferRequestId||'')}\n상품: ${esc(t.bankTransferFields.productName||'')} (${esc(t.bankTransferFields.productId||'')})\n금액: ${esc(String(t.bankTransferFields.amount||''))} ${esc(t.bankTransferFields.currency||'')}\n입금자: ${esc(t.bankTransferFields.depositorName||'')}\n입금일시: ${esc(t.bankTransferFields.depositAt||'')}\n상태: ${esc(t.bankTransferFields.status||'')}</div>`
+      : '';
+    return `<article class="hub-post-detail"><div class="post-card-head"><div class="post-kicker">공식 1:1 문의</div><h1>${esc(t.title||'')}</h1><div class="post-meta-grid"><span>${statusBadge(t.status,t)}</span><span><em>작성일</em><b>${esc(fmtShortDate(t.createdAt))}</b></span>${metaExtra}</div></div>${summary}${bankBlock}<div class="post-body-content hub-post-body">${nl2br(t.content||'')}</div>${ticketAttachmentsHtml(t.attachments)}${actions}<section class="hub-replies-panel" id="ticketReplies"><h3>대화</h3><div class="ticket-replies hub-reply-list" data-replies="${esc(t.id)}"></div>${form}</section></article>`;
   }
   const href=`./my-tickets.html?open=${encodeURIComponent(t.id)}`;
   const unreadCls = hasUnreadTicketReply(t) ? ' is-unread' : '';
@@ -6840,32 +6985,9 @@ function bindTicketActions(root=document){
   });
 }
 async function requestTicketHumanHandoff(ticketId){
-  if(!currentUser || !ticketId) return;
-  try{
-    const {doc,updateDoc,serverTimestamp,collection,addDoc}=firestoreApi;
-    await updateDoc(doc(db,'supportTickets',ticketId),{
-      conversationMode:'waiting_human',
-      humanRequestedAt:serverTimestamp(),
-      updatedAt:serverTimestamp(),
-      adminRead:false,
-      adminNotified:false,
-      adminNotifyKind:'ticket',
-      adminNotifyAt:serverTimestamp(),
-      lastMessage:'상담사 연결 요청',
-      lastMessageAt:serverTimestamp(),
-      lastSender:'user'
-    });
-    await addDoc(collection(db,'supportTickets',ticketId,'replies'),{
-      uid:currentUser.uid,
-      role:'user',
-      displayName:currentUser.displayName||'',
-      content:'상담사 연결을 요청했습니다.',
-      messageType:'system',
-      createdAt:serverTimestamp()
-    });
-    try{ await callFunctionJsonFallback(['supportAiHandoffSummary'], { ticketId }); }catch(err){ console.warn(err); }
-    alert('상담사 연결을 요청했습니다. 지금까지의 대화가 함께 전달됩니다.');
-  }catch(e){ console.error(e); alert(e.message || tr('check_failed')); }
+  // Legacy in-thread handoff removed: AI → official is an independent ticket via AI chat composer.
+  if(!ticketId) return;
+  location.href = `./support.html?fromAi=${encodeURIComponent(ticketId)}`;
 }
 
 function modalEscapeClose(root, handler){
@@ -7195,6 +7317,7 @@ function listenMyTickets(){
   const q=query(collection(db,'supportTickets'),where('uid','==',currentUser.uid));
   myTicketsUnsub = onSnapshot(q, snap=>{
     myTicketRows=snap.docs.map(d=>({id:d.id,...d.data()}))
+      .filter(isOfficialSupportTicket)
       .sort((a,b)=>(b.updatedAt?.seconds||b.createdAt?.seconds||0)-(a.updatedAt?.seconds||a.createdAt?.seconds||0));
     renderMyTicketList();
     if(pendingTicketOpenId) consumePendingTicketOpen(list);
@@ -7265,13 +7388,21 @@ async function ticketReply(e){
         notifyOwnerOnce = true;
       }
     } else {
+      const channel = String(ticketData.channel || '');
       const mode = prevMode || 'ai';
-      // AI 상담 중에는 관리자 토스트를 올리지 않음. 상담사 요청/상담 중에만 알림.
-      if(mode === 'waiting_human' || mode === 'human'){
+      // Official tickets / human threads re-enter unanswered counts on user follow-up.
+      // Pure AI channel never notifies admin from this page.
+      if(channel === 'official' || mode === 'waiting_human' || mode === 'human'){
         ticketPatch.adminRead = false;
         ticketPatch.adminNotified = false;
         ticketPatch.adminNotifyKind = 'reply';
         ticketPatch.adminNotifyAt = serverTimestamp();
+        if(channel !== 'ai' && mode === 'answered'){
+          /* keep open for follow-up */
+        }
+        if(String(ticketData.status || '') === 'answered'){
+          ticketPatch.status = 'open';
+        }
       }
     }
     await updateDoc(doc(db,'supportTickets',ticketId), ticketPatch);
@@ -7279,7 +7410,8 @@ async function ticketReply(e){
       if(notifyOwnerOnce){
         notifyTicketOwnerReply(ticketId, content, replyRef.id, { sessionStart:true }).catch(err=>console.error(err));
       }
-    } else if(prevMode === 'ai'){
+    } else if(String(ticketData.channel || '') !== 'official' && prevMode === 'ai'){
+      // Legacy AI-mode only — official tickets never call AI
       callFunctionJsonFallback(['supportAiReply'], { ticketId }).catch(err=>console.warn('supportAiReply', err));
     }
     input.value='';
@@ -8111,10 +8243,12 @@ function adminTicketStatusLabel(st){
   return ({open:'미답변', pending:'처리 중', answered:'답변완료', closed:'종료'})[v] || st || '미답변';
 }
 function ticketStatusPill(row){
+  if(row && !isOfficialSupportTicket(row)){
+    return `<span class="badge mode-ai">AI 세션</span>`;
+  }
   const mode=String(row?.conversationMode||'').toLowerCase();
-  if(mode==='waiting_human') return `<span class="badge mode-waiting">상담사 요청</span>`;
+  if(mode==='waiting_human') return `<span class="badge mode-waiting">상담 대기</span>`;
   if(mode==='human') return `<span class="badge mode-human">상담중</span>`;
-  if(mode==='ai' && String(row?.status||'open')!=='closed') return `<span class="badge mode-ai">AI 상담중</span>`;
   const st=String(row?.status||'open').toLowerCase();
   const cls = st==='answered'?'answered':st==='closed'?'closed':st==='pending'?'pending':'open';
   return `<span class="badge ${esc(cls)}">${esc(adminTicketStatusLabel(st))}</span>`;
@@ -8124,6 +8258,7 @@ function adminTicketCategoryKo(v){
     login:'로그인/계정',
     license:'라이선스',
     payment:'결제/환불',
+    bank_transfer:'계좌이체 입금 확인',
     bug:'오류/버그',
     feature:'기능 문의',
     other:'기타'
@@ -8159,8 +8294,9 @@ function syncAdminTicketTabs(){
   document.querySelectorAll('#adminTicketTabs [data-ticket-tab]').forEach(btn=>{
     btn.classList.toggle('is-active', (btn.getAttribute('data-ticket-tab')||'all')===st);
   });
-  const counts={all:adminTicketRows.length, open:0, answered:0, closed:0};
-  adminTicketRows.forEach(t=>{
+  const officialRows=adminTicketRows.filter(isOfficialSupportTicket);
+  const counts={all:officialRows.length, open:0, answered:0, closed:0};
+  officialRows.forEach(t=>{
     const s=String(t.status||'open');
     if(s in counts) counts[s]++;
   });
@@ -8192,8 +8328,13 @@ function bindAdminTicketTabs(){
 function getAdminTicketFilteredRows(){
   const cat=$('adminTicketCategory')?.value || 'all';
   const range=$('adminTicketDate')?.value || 'all';
+  const channelFilter=$('adminTicketChannel')?.value || 'official';
   return filterRows(adminTicketRows,'adminTicketSearch','adminTicketStatus',['title','content','email','uid','category'])
-    .filter(t => (cat==='all' || t.category===cat) && ticketInDateRange(t, range))
+    .filter(t => {
+      if(channelFilter === 'official' && !isOfficialSupportTicket(t)) return false;
+      if(channelFilter === 'ai' && isOfficialSupportTicket(t)) return false;
+      return (cat==='all' || t.category===cat) && ticketInDateRange(t, range);
+    })
     .sort((a,b)=>(b.updatedAt?.seconds||b.createdAt?.seconds||0)-(a.updatedAt?.seconds||a.createdAt?.seconds||0));
 }
 let adminTicketReplyUnsub = null;
@@ -8267,7 +8408,8 @@ function renderAdminTicketTable(){
     <tr class="admin-ticket-expand" data-ticket-panel="${esc(t.id)}" ${open?'':'hidden'}>
       <td colspan="6"><div class="admin-ticket-expand-inner">
         <div class="admin-ticket-meta">${metaBits}</div>
-        ${t.aiSummary ? `<div class="admin-ticket-ai-summary"><b>AI 상담 요약</b>\n${esc(t.aiSummary)}</div>` : ''}
+        ${(t.aiIntakeSummary || t.aiSummary) ? `<div class="admin-ticket-ai-summary"><b>AI 상담 연계 요약</b>\n${esc(t.aiIntakeSummary || t.aiSummary)}${t.linkedAiSessionId ? `\n참조 세션: ${esc(t.linkedAiSessionId)}` : ''}</div>` : ''}
+        ${t.bankTransferFields ? `<div class="admin-ticket-ai-summary"><b>계좌이체</b>\nID: ${esc(t.bankTransferFields.requestId || t.bankTransferRequestId || '')} · ${esc(t.bankTransferFields.productName || '')} · ${esc(String(t.bankTransferFields.amount || ''))} ${esc(t.bankTransferFields.currency || '')} · ${esc(t.bankTransferFields.depositorName || '')} · ${esc(t.bankTransferFields.status || '')}</div>` : ''}
         <div class="admin-ticket-replies-block admin-chat-thread-wrap">
           <h4>실시간 대화</h4>
           <div class="admin-ticket-replies admin-chat-thread" data-replies="${esc(t.id)}"></div>
@@ -8361,7 +8503,7 @@ function bindAdminFilters(){
   [['adminNoticeSearch','notices'],['adminNoticeStatus','notices'],['adminPatchSearch','patches'],['adminPatchStatus','patches'],['adminFaqSearch','faq'],['adminFaqStatus','faq']].forEach(([id,kind])=>{
     const el=$(id); if(!el || el.dataset.bound)return; el.dataset.bound='1'; el.addEventListener('input',()=>renderAdminPostTable(kind)); el.addEventListener('change',()=>renderAdminPostTable(kind));
   });
-  [['adminTicketSearch'],['adminTicketStatus'],['adminTicketCategory'],['adminTicketDate']].forEach(([id])=>{ const el=$(id); if(!el||el.dataset.bound)return; el.dataset.bound='1'; el.addEventListener('input',renderAdminTicketTable); el.addEventListener('change',renderAdminTicketTable); });
+  [['adminTicketSearch'],['adminTicketStatus'],['adminTicketCategory'],['adminTicketDate'],['adminTicketChannel']].forEach(([id])=>{ const el=$(id); if(!el||el.dataset.bound)return; el.dataset.bound='1'; el.addEventListener('input',renderAdminTicketTable); el.addEventListener('change',renderAdminTicketTable); });
   bindAdminTicketTabs();
   fillAdminTicketCategorySelect();
 }
@@ -8537,7 +8679,7 @@ function listenAdminDashboard(){
   });
   watch('supportTickets', rows => {
     adminTicketRows = rows;
-    adminStat('dashOpenTickets', rows.filter(x=>String(x.status||'open')==='open').length);
+    adminStat('dashOpenTickets', rows.filter(x=>isOfficialSupportTicket(x) && String(x.status||'open')==='open').length);
     renderAdminUserTable();
     refreshAdminCrmDetail();
   });

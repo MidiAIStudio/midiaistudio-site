@@ -86,13 +86,17 @@ async function lookupLicense(db, uid) {
 
   let summary;
   if (plan === 'lifetime' && active) {
-    summary = 'Lifetime 이용권 활성';
+    summary = '평생 이용권이 활성화되어 있습니다';
+  } else if (plan === 'trial' && active) {
+    summary = '체험(트라이얼) 이용 중입니다';
   } else if (active && expiresAt) {
-    summary = `기간 이용권 활성 (만료 ${expiresAt.slice(0, 10)})`;
+    summary = `기간 이용권이 활성화되어 있으며, 만료일은 ${expiresAt.slice(0, 10)}입니다`;
   } else if (licensed && expiresAt && expMs && expMs <= now) {
-    summary = `이용권 만료됨 (${expiresAt.slice(0, 10)})`;
+    summary = `이용권이 ${expiresAt.slice(0, 10)}에 만료되었습니다`;
+  } else if (!licensed || plan === 'refunded') {
+    summary = '현재 활성 이용권이 없거나 환불·종료된 상태입니다';
   } else {
-    summary = `이용권 상태: plan=${plan}, status=${status}, active=${active}`;
+    summary = '이용권 상태를 확인했습니다. 세부 확인이 필요하면 공식 1:1 문의를 안내하세요';
   }
 
   return {

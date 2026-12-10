@@ -1,5 +1,6 @@
 /**
- * Floating support chat — reuses Firestore supportTickets + replies.
+ * Floating AI assistant chat — channel:'ai' sessions on supportTickets.
+ * Official 1:1 tickets are separate (channel:'official'); AI never auto-replies there.
  * AI replies are written only by Cloud Functions (Admin SDK).
  */
 const MODE = {
@@ -18,29 +19,29 @@ const CHAT_UI_KEY = 'midiai.supportChat.ui';
 const CHAT_BRAND = {
   ko: {
     fab: 'AI 도우미',
-    fabAria: 'AI 도우미 열기',
-    panelAria: 'MidiAI AI 도우미',
-    header: 'MidiAI AI 도우미',
-    subtitle: '제품 사용 · 오류 · 기능 안내',
-    human: '상담사 연결',
+    fabAria: 'AI 자동 상담 열기',
+    panelAria: 'MidiAI AI 자동 상담',
+    header: 'MidiAI AI 자동 상담',
+    subtitle: '24시간 AI 안내 · 공식 문의와 별도',
+    human: '공식 문의 연결',
     closeAria: '닫기'
   },
   en: {
     fab: 'AI Assistant',
-    fabAria: 'Open AI Assistant',
-    panelAria: 'MidiAI AI Assistant',
-    header: 'MidiAI AI Assistant',
-    subtitle: 'Product help · errors · features',
-    human: 'Connect to counselor',
+    fabAria: 'Open AI auto help',
+    panelAria: 'MidiAI AI auto help',
+    header: 'MidiAI AI auto help',
+    subtitle: '24h AI help · separate from official support',
+    human: 'Open official ticket',
     closeAria: 'Close'
   },
   ja: {
     fab: 'AIアシスタント',
-    fabAria: 'AIアシスタントを開く',
-    panelAria: 'MidiAI AIアシスタント',
-    header: 'MidiAI AIアシスタント',
-    subtitle: '使い方・エラー・機能案内',
-    human: 'スタッフに相談',
+    fabAria: 'AI自動案内を開く',
+    panelAria: 'MidiAI AI自動案内',
+    header: 'MidiAI AI自動案内',
+    subtitle: '24時間AI案内 · 公式サポートとは別',
+    human: '公式サポートへ',
     closeAria: '閉じる'
   }
 };
@@ -267,7 +268,7 @@ export function initSupportChat(api){
       </header>
       <div class="support-chat-toolbar" id="supportChatToolbar" hidden>
         <select id="supportChatTicketSelect" aria-label="문의 선택"></select>
-        <button type="button" class="support-chat-mini" id="supportChatNew">+ 새 문의</button>
+        <button type="button" class="support-chat-mini" id="supportChatNew">+ 새 AI 상담</button>
       </div>
       <div class="support-chat-body" id="supportChatBody"></div>
       <div class="support-chat-actions" id="supportChatActions"></div>
@@ -373,13 +374,23 @@ export function initSupportChat(api){
     unsubReplies = null;
   }
 
-  function modeLabel(mode, status){
+  function modeLabel(mode, status, ticket){
+    if(ticket?.handedOffToTicketId) return '공식 문의로 연결됨';
     if(status === 'closed' || mode === MODE.CLOSED) return '종료';
-    if(mode === MODE.WAITING) return '상담사 연결 요청됨';
+    if(mode === MODE.WAITING) return '공식 문의 연결됨';
     if(mode === MODE.HUMAN) return '상담사 상담중';
-    if(mode === MODE.AI) return 'AI 상담중 · 30분 무응답 시 자동 종료';
+    if(mode === MODE.AI) return 'AI 자동 상담 · 30분 무응답 시 자동 종료';
     if(status === 'answered') return '답변 완료';
-    return '문의중';
+    return 'AI 상담중';
+  }
+
+  function isAiSessionRow(t){
+    if(!t) return false;
+    if(t.channel === 'official') return false;
+    if(t.channel === 'ai') return true;
+    // Legacy: treat non-official AI-mode sessions as AI history
+    const mode = String(t.conversationMode || 'ai');
+    return mode === 'ai' || mode === 'closed';
   }
 
   function paintWelcome(){
@@ -388,7 +399,7 @@ export function initSupportChat(api){
       <div class="support-chat-welcome">
         <div class="support-chat-bubble is-ai">
           <div class="support-chat-meta"><b>MidiAI Studio AI</b></div>
-          <p>안녕하세요. 무엇을 도와드릴까요?<br>공식 가이드를 바탕으로 먼저 안내하고, 필요하면 상담사에게 연결합니다.</p>
+          <p>안녕하세요. <b>AI 자동 상담</b>입니다.<br>제품 사용·기능·요금·FAQ를 안내합니다. 입금 확인·환불·계정 처리는 <b>공식 1:1 문의</b>로 연결해 주세요.</p>
         </div>
         ${user ? `<div class="support-chat-quick">${QUICK.map((q) =>
           `<button type="button" class="support-chat-chip" data-quick="${q.id}">${esc(q.label)}</button>`
@@ -487,6 +498,7 @@ export function initSupportChat(api){
   function scheduleAiIdleClose(ticket){
     clearAiIdleTimer();
     if(!ticket || isTicketClosed(ticket)) return;
+    if(ticket.handedOffToTicketId) return;
     const mode = ticket.conversationMode || MODE.AI;
     // Auto-close only during AI-first chat (not while waiting for / talking to human)
     if(mode !== MODE.AI) return;
@@ -510,22 +522,23 @@ export function initSupportChat(api){
     }
     const mode = ticket.conversationMode || (ticket.status === 'closed' ? MODE.CLOSED : MODE.AI);
     const closed = isTicketClosed(ticket) || mode === MODE.CLOSED;
-    root.querySelector('#supportChatSub').textContent = modeLabel(mode, ticket.status);
+    const handedOffId = String(ticket.handedOffToTicketId || '').trim();
+    root.querySelector('#supportChatSub').textContent = modeLabel(mode, ticket.status, ticket);
     const msgs = buildThreadMessages(ticket, repliesCache);
     body.innerHTML = msgs.map(bubbleHtml).join('') || '<p class="support-chat-empty">대화를 시작해 보세요.</p>';
     body.scrollTop = body.scrollHeight;
 
-    const canHuman = !closed && mode === MODE.AI;
-    const waiting = !closed && mode === MODE.WAITING;
-    const canEnd = !closed && (mode === MODE.AI || mode === MODE.WAITING || mode === MODE.HUMAN);
+    const canHuman = !closed && mode === MODE.AI && !handedOffId;
+    const canEnd = !closed && mode === MODE.AI;
     actions.innerHTML = `
       ${canHuman ? `<button type="button" class="support-chat-human" id="supportChatHuman">${esc(chatCopy(getLang).human)}</button>` : ''}
       ${canEnd ? `<button type="button" class="support-chat-end" id="supportChatEnd">상담 종료</button>` : ''}
-      ${waiting ? `<div class="support-chat-waiting">상담사 연결이 요청되었습니다. 지금까지의 대화가 함께 전달됩니다. 메시지를 계속 남겨도 됩니다.</div>` : ''}
-      ${closed ? `<div class="support-chat-waiting">이 상담은 종료되었습니다. 새 문제가 있으면 [+ 새 문의]로 시작해 주세요.</div>` : ''}
+      ${handedOffId ? `<div class="support-chat-waiting">공식 1:1 문의가 생성되었습니다. AI 상담은 여기에 남고, 이후 대화는 공식 문의에서 이어집니다.<br><a class="support-chat-link" href="${esc(basePath)}my-tickets.html?open=${encodeURIComponent(handedOffId)}">공식 문의 열기</a></div>` : ''}
+      ${closed && !handedOffId ? `<div class="support-chat-waiting">이 AI 상담은 종료되었습니다. [+ 새 AI 상담]으로 시작해 주세요.</div>` : ''}
+      <a class="support-chat-link" href="${esc(basePath)}support.html">공식 1:1 문의</a>
       <a class="support-chat-link" href="${esc(basePath)}my-tickets.html">나의 문의</a>
     `;
-    actions.querySelector('#supportChatHuman')?.addEventListener('click', () => requestHuman().catch(console.error));
+    actions.querySelector('#supportChatHuman')?.addEventListener('click', () => openHandoffComposer().catch(console.error));
     actions.querySelector('#supportChatEnd')?.addEventListener('click', () => closeConversation({ reason: 'user' }).catch(console.error));
 
     const composer = root.querySelector('.support-chat-composer');
@@ -616,6 +629,7 @@ export function initSupportChat(api){
     const { collection, query, where, getDocs } = fs;
     const snap = await getDocs(query(collection(db, 'supportTickets'), where('uid', '==', user.uid)));
     return snap.docs.map((d) => ({ id: d.id, ...d.data() }))
+      .filter(isAiSessionRow)
       .sort((a, b) => {
         const ta = a.updatedAt?.seconds || a.createdAt?.seconds || 0;
         const tb = b.updatedAt?.seconds || b.createdAt?.seconds || 0;
@@ -631,7 +645,7 @@ export function initSupportChat(api){
     }
     toolbar.hidden = false;
     select.innerHTML = rows.map((t) =>
-      `<option value="${esc(t.id)}">${esc((t.title || '문의').slice(0, 40))} · ${esc(modeLabel(t.conversationMode, t.status))}</option>`
+      `<option value="${esc(t.id)}">${esc((t.title || 'AI 상담').slice(0, 40))} · ${esc(modeLabel(t.conversationMode, t.status, t))}</option>`
     ).join('');
     if(activeTicketId) select.value = activeTicketId;
     return rows;
@@ -764,8 +778,8 @@ export function initSupportChat(api){
       const db = getDb();
       const fs = getFs();
       const { collection, addDoc, serverTimestamp } = fs;
-      const title = text ? text.slice(0, 48) : '상담 문의';
-      const content = text || '상담을 시작합니다.';
+      const title = text ? text.slice(0, 48) : 'AI 상담';
+      const content = text || 'AI 상담을 시작합니다.';
       const ref = await addDoc(collection(db, 'supportTickets'), {
         uid: user.uid,
         email: user.email || '',
@@ -778,6 +792,7 @@ export function initSupportChat(api){
         status: 'open',
         private: true,
         attachments: [],
+        channel: 'ai',
         conversationMode: MODE.AI,
         // Explicit fresh AI session — never copy prior ticket state
         aiConversationState: null,
@@ -785,11 +800,9 @@ export function initSupportChat(api){
         lastMessage: content,
         lastMessageAt: serverTimestamp(),
         lastSender: 'user',
-        // AI-first: one create toast only; follow-up AI chat does not spam admin
-        adminRead: false,
-        adminNotified: false,
-        adminNotifyKind: 'ticket',
-        adminNotifyAt: serverTimestamp(),
+        // Pure AI sessions never count as unanswered official tickets / admin notify
+        adminRead: true,
+        adminNotified: true,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp()
       });
@@ -968,37 +981,93 @@ export function initSupportChat(api){
     }
   }
 
-  async function requestHuman(){
+  let handoffSubmitting = false;
+
+  async function openHandoffComposer(){
     const user = getUser();
-    if(!user || !activeTicketId) return;
-    const db = getDb();
-    const fs = getFs();
-    const { doc, updateDoc, serverTimestamp, collection, addDoc } = fs;
-    await updateDoc(doc(db, 'supportTickets', activeTicketId), {
-      conversationMode: MODE.WAITING,
-      humanRequestedAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-      adminRead: false,
-      adminNotified: false,
-      adminNotifyKind: 'ticket',
-      adminNotifyAt: serverTimestamp(),
-      lastMessage: '상담사 연결 요청',
-      lastMessageAt: serverTimestamp(),
-      lastSender: 'user'
-    });
-    await addDoc(collection(db, 'supportTickets', activeTicketId, 'replies'), {
-      uid: user.uid,
-      role: 'user',
-      displayName: user.displayName || '',
-      content: '상담사 연결을 요청했습니다.',
-      messageType: 'system',
-      createdAt: serverTimestamp()
-    });
-    try{
-      await callFn(['supportAiHandoffSummary'], { ticketId: activeTicketId });
-    }catch(err){
-      console.warn('supportAiHandoffSummary', err);
+    if(!user || !activeTicketId || !ticketCache) return;
+    if(ticketCache.handedOffToTicketId){
+      location.href = `${basePath}my-tickets.html?open=${encodeURIComponent(ticketCache.handedOffToTicketId)}`;
+      return;
     }
+    const seedTitle = String(ticketCache.title || 'AI 상담 연계 문의').slice(0, 80);
+    const recentUser = [...repliesCache].reverse().find((r) => r.role === 'user' && r.messageType !== 'system');
+    const seedBody = [
+      String(ticketCache.content || '').trim(),
+      recentUser ? String(recentUser.content || '').trim() : ''
+    ].filter(Boolean).join('\n\n').slice(0, 2000) || 'AI 상담 후 공식 확인이 필요합니다.';
+
+    actions.innerHTML = `
+      <div class="support-chat-handoff" id="supportChatHandoff">
+        <p class="support-chat-waiting"><b>공식 1:1 문의 작성</b><br>AI 상담 내용을 바탕으로 제목·내용을 확인한 뒤 제출하세요. AI 대화는 그대로 남고, 공식 문의는 별도로 생성됩니다.</p>
+        <label class="support-chat-handoff-label">유형
+          <select id="supportHandoffCategory">
+            <option value="payment">결제/환불</option>
+            <option value="license">라이선스</option>
+            <option value="login">로그인/계정</option>
+            <option value="bug">오류/버그</option>
+            <option value="feature">기능 문의</option>
+            <option value="other" selected>기타</option>
+          </select>
+        </label>
+        <label class="support-chat-handoff-label">제목
+          <input id="supportHandoffTitle" maxlength="120" value="${esc(seedTitle)}">
+        </label>
+        <label class="support-chat-handoff-label">내용
+          <textarea id="supportHandoffContent" rows="5">${esc(seedBody)}</textarea>
+        </label>
+        <label class="support-chat-handoff-check"><input type="checkbox" id="supportHandoffIncludeSummary" checked> AI 상담 요약·참조 첨부</label>
+        <div class="support-chat-handoff-actions">
+          <button type="button" class="support-chat-human" id="supportHandoffSubmit">공식 문의 제출</button>
+          <button type="button" class="support-chat-end" id="supportHandoffCancel">취소</button>
+        </div>
+        <p class="support-chat-handoff-msg" id="supportHandoffMsg" hidden></p>
+      </div>`;
+    actions.querySelector('#supportHandoffCancel')?.addEventListener('click', () => paintThread());
+    actions.querySelector('#supportHandoffSubmit')?.addEventListener('click', () => submitHandoffTicket().catch(console.error));
+  }
+
+  async function submitHandoffTicket(){
+    const user = getUser();
+    if(!user || !activeTicketId || handoffSubmitting) return;
+    const title = String(actions.querySelector('#supportHandoffTitle')?.value || '').trim();
+    const content = String(actions.querySelector('#supportHandoffContent')?.value || '').trim();
+    const category = String(actions.querySelector('#supportHandoffCategory')?.value || 'other');
+    const includeAiSummary = !!actions.querySelector('#supportHandoffIncludeSummary')?.checked;
+    const msg = actions.querySelector('#supportHandoffMsg');
+    if(!title || !content){
+      if(msg){ msg.hidden = false; msg.textContent = '제목과 내용을 입력해 주세요.'; }
+      return;
+    }
+    handoffSubmitting = true;
+    const btn = actions.querySelector('#supportHandoffSubmit');
+    if(btn) btn.disabled = true;
+    try{
+      const clientRequestId = `handoff_${activeTicketId}_${user.uid}`.slice(0, 80);
+      const result = await callFn(['supportCreateOfficialFromAi'], {
+        aiSessionId: activeTicketId,
+        title,
+        content,
+        category,
+        includeAiSummary,
+        clientRequestId
+      });
+      const ticketId = result?.ticketId || '';
+      if(!ticketId) throw new Error(result?.message || '공식 문의를 만들지 못했습니다.');
+      if(ticketCache) ticketCache.handedOffToTicketId = ticketId;
+      location.href = `${basePath}my-tickets.html?open=${encodeURIComponent(ticketId)}`;
+    }catch(err){
+      console.error(err);
+      if(msg){ msg.hidden = false; msg.textContent = err.message || '제출에 실패했습니다.'; }
+      if(btn) btn.disabled = false;
+    }finally{
+      handoffSubmitting = false;
+    }
+  }
+
+  /** @deprecated legacy name — opens official ticket composer from AI session */
+  async function requestHuman(){
+    return openHandoffComposer();
   }
 
   if(typeof onAuthChange === 'function'){

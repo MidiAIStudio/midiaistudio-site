@@ -8,6 +8,7 @@ const TICKET_CATEGORY_LABELS = {
   login: '로그인/계정',
   license: '라이선스',
   payment: '결제/환불',
+  bank_transfer: '계좌이체 입금 확인',
   bug: '오류/버그',
   feature: '기능 문의',
   other: '기타'
