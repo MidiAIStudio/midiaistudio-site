@@ -9,38 +9,54 @@ const {
   ALLOW_MODES,
   resolveAllowMode,
   resolveGrantKind,
-  assertProductAllowedBySettings
+  assertProductAllowedBySettings,
+  isAccountConfigured
 } = require('./bankTransfer');
 
 function testNormalizeDefaults() {
   const s = normalizeSettings(DEFAULT_SETTINGS);
-  assert.strictEqual(s.enabled, false);
   assert.strictEqual(s.bankName, DEFAULT_SETTINGS.bankName);
   assert.strictEqual(s.accountNumber, DEFAULT_SETTINGS.accountNumber);
   assert.strictEqual(s.accountHolder, DEFAULT_SETTINGS.accountHolder);
-  assert.strictEqual(s.allowMode, 'all_selling');
-  assert.deepStrictEqual(s.allowedProductIds, []);
-  assert.strictEqual(s.allowCreditProducts, true);
+  assert.ok(isAccountConfigured(s));
 }
 
-function testLegacyCompatSelected() {
-  // Existing prod docs without allowMode must NOT silently become all_selling.
+function testLegacyObsoleteFlagsDoNotBlock() {
+  // Past enabled:false / empty allowlist / selected mode / credits off must NOT block.
   const s = normalizeSettings({
-    enabled: true,
-    allowedProductIds: ['PASS_30D', 'LIFETIME'],
-    allowCreditProducts: false
+    enabled: false,
+    allowMode: 'selected',
+    allowedProductIds: [],
+    allowCreditProducts: false,
+    bankName: '카카오뱅크',
+    accountNumber: '3333-37-8700109',
+    accountHolder: 'MidiAIStudio'
   });
+  assert.strictEqual(s.enabled, false);
   assert.strictEqual(s.allowMode, 'selected');
-  assert.strictEqual(resolveAllowMode({}), 'selected');
   assert.strictEqual(s.allowCreditProducts, false);
-  assert.ok(s.allowedProductIds.includes('PASS_30D'));
+  assert.ok(isAccountConfigured(s));
+  assert.strictEqual(
+    assertProductAllowedBySettings(s, { productId: 'PASS_30D', grantKind: 'pass' }),
+    'pass'
+  );
+  assert.strictEqual(
+    assertProductAllowedBySettings(s, { productId: 'CREDIT_2000', grantKind: 'credit' }),
+    'credit'
+  );
+  assert.strictEqual(
+    assertProductAllowedBySettings(s, { productId: 'LIFETIME', grantKind: 'lifetime' }),
+    'lifetime'
+  );
 }
 
-function testPublicOmitsAudit() {
+function testPublicReadyFromAccountNotStoredEnabled() {
   const s = publicSettings(
     normalizeSettings({
-      enabled: true,
-      allowMode: 'all_selling',
+      enabled: false,
+      allowMode: 'disabled',
+      allowedProductIds: [],
+      allowCreditProducts: false,
       bankName: '카카오뱅크',
       accountNumber: '3333-37-8700109',
       accountHolder: 'MidiAIStudio',
@@ -48,11 +64,28 @@ function testPublicOmitsAudit() {
       updatedAt: { seconds: 1 }
     })
   );
-  assert.strictEqual(s.enabled, true);
+  assert.strictEqual(s.accountConfigured, true);
+  assert.strictEqual(s.enabled, true); // cutover-safe for old FE
   assert.strictEqual(s.allowMode, 'all_selling');
+  assert.strictEqual(s.allowCreditProducts, true);
   assert.strictEqual(s.accountHolder, 'MidiAIStudio');
   assert.strictEqual(s.updatedBy, undefined);
   assert.strictEqual(s.updatedAt, undefined);
+}
+
+function testPublicNotReadyWithoutAccount() {
+  const s = publicSettings(
+    normalizeSettings({
+      enabled: true,
+      bankName: '',
+      accountNumber: '',
+      accountHolder: ''
+    })
+  );
+  // normalize fills defaults from DEFAULT_SETTINGS — empty body still gets defaults.
+  // Explicit wipe via normalize with blanks falls back to defaults; test incomplete via helper:
+  assert.strictEqual(isAccountConfigured({ bankName: '', accountNumber: '', accountHolder: '' }), false);
+  assert.strictEqual(s.accountConfigured, true); // defaults applied
 }
 
 function testStatusConstants() {
@@ -60,46 +93,31 @@ function testStatusConstants() {
   assert.strictEqual(STATUS.COMPLETED, 'completed');
   assert.strictEqual(STATUS.GRANT_FAILED, 'grant_failed');
   assert.ok(ALLOW_MODES.includes('all_selling'));
-  assert.ok(ALLOW_MODES.includes('selected'));
-  assert.ok(ALLOW_MODES.includes('disabled'));
 }
 
-function testDisabledBlocksIntent() {
-  const s = normalizeSettings({ enabled: false, bankName: '', accountNumber: '', accountHolder: '' });
-  assert.strictEqual(s.enabled, false);
-  assert.ok(s.bankName);
-}
-
-function testEmptyAllowlistMeansNoneInSelected() {
-  const s = normalizeSettings({
-    enabled: true,
-    allowMode: 'selected',
-    allowedProductIds: [],
-    allowCreditProducts: true
-  });
-  assert.deepStrictEqual(s.allowedProductIds, []);
-  assert.strictEqual(s.allowMode, 'selected');
-  assert.throws(
-    () => assertProductAllowedBySettings(s, { productId: 'PASS_14D', grantKind: 'pass' }),
-    (err) => err && err.code === 'PRODUCT_NOT_ALLOWED'
-  );
+function testAllowModeCompatStillReadable() {
+  assert.strictEqual(resolveAllowMode({}), 'selected');
+  assert.strictEqual(resolveAllowMode({ allowMode: 'disabled' }), 'disabled');
 }
 
 function testGrantKindByTypeNotSkuList() {
-  // New temporary catalog products (emulator-style) — no source SKU hardcoding required.
   assert.strictEqual(resolveGrantKind({ productId: 'PASS_14D', type: 'full_pass', durationDays: 14 }), 'pass');
   assert.strictEqual(resolveGrantKind({ productId: 'CREDIT_42', type: 'credit_pack', creditAmount: 42 }), 'credit');
+  assert.strictEqual(resolveGrantKind({ productId: 'CREDIT_2000', type: 'credit_pack', creditAmount: 2000 }), 'credit');
   assert.strictEqual(resolveGrantKind({ productId: 'LIFETIME', type: 'lifetime' }), 'lifetime');
   assert.strictEqual(resolveGrantKind({ productId: 'WIDGET_X', type: 'addon_pack' }), null);
   assert.strictEqual(resolveGrantKind('MIRELO_CREDIT_900'), null);
 }
 
-function testAllSellingAutoIncludesNewProducts() {
+function testNewCatalogProductsAutoEligible() {
   const s = normalizeSettings({
-    enabled: true,
-    allowMode: 'all_selling',
+    enabled: false,
+    allowMode: 'selected',
     allowedProductIds: [],
-    allowCreditProducts: true
+    allowCreditProducts: false,
+    bankName: '카카오뱅크',
+    accountNumber: '1',
+    accountHolder: 'X'
   });
   assert.strictEqual(
     assertProductAllowedBySettings(s, {
@@ -123,24 +141,12 @@ function testAllSellingAutoIncludesNewProducts() {
   );
 }
 
-function testAllowModeDisabledBlocks() {
-  const s = normalizeSettings({
-    enabled: true,
-    allowMode: 'disabled',
-    allowCreditProducts: true,
-    allowedProductIds: ['CREDIT_42']
-  });
-  assert.throws(
-    () => assertProductAllowedBySettings(s, { productId: 'CREDIT_42', grantKind: 'credit' }),
-    (err) => err && err.code === 'BANK_PRODUCTS_DISABLED'
-  );
-}
-
 function testUnsupportedGrantBlocked() {
   const s = normalizeSettings({
     enabled: true,
-    allowMode: 'all_selling',
-    allowCreditProducts: true
+    bankName: '카카오뱅크',
+    accountNumber: '1',
+    accountHolder: 'X'
   });
   assert.throws(
     () => assertProductAllowedBySettings(s, { productId: 'WIDGET_X', grantKind: null, type: 'addon_pack' }),
@@ -148,27 +154,27 @@ function testUnsupportedGrantBlocked() {
   );
 }
 
-function testCreditFlagStillGates() {
+function testObsoleteAllowModeDisabledNoLongerBlocks() {
   const s = normalizeSettings({
     enabled: true,
-    allowMode: 'all_selling',
-    allowCreditProducts: false
+    allowMode: 'disabled',
+    allowCreditProducts: false,
+    allowedProductIds: []
   });
-  assert.throws(
-    () => assertProductAllowedBySettings(s, { productId: 'CREDIT_42', grantKind: 'credit' }),
-    (err) => err && err.code === 'CREDIT_BANK_DISABLED'
+  assert.strictEqual(
+    assertProductAllowedBySettings(s, { productId: 'CREDIT_2000', grantKind: 'credit' }),
+    'credit'
   );
 }
 
 testNormalizeDefaults();
-testLegacyCompatSelected();
-testPublicOmitsAudit();
+testLegacyObsoleteFlagsDoNotBlock();
+testPublicReadyFromAccountNotStoredEnabled();
+testPublicNotReadyWithoutAccount();
 testStatusConstants();
-testDisabledBlocksIntent();
-testEmptyAllowlistMeansNoneInSelected();
+testAllowModeCompatStillReadable();
 testGrantKindByTypeNotSkuList();
-testAllSellingAutoIncludesNewProducts();
-testAllowModeDisabledBlocks();
+testNewCatalogProductsAutoEligible();
 testUnsupportedGrantBlocked();
-testCreditFlagStillGates();
+testObsoleteAllowModeDisabledNoLongerBlocks();
 console.log('bankTransfer.test.js OK');

@@ -40,7 +40,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./assets/css/style.css?v=catalog-bank-1">
+  <link rel="stylesheet" href="./assets/css/style.css?v=bank-final-1">
   <link rel="stylesheet" href="./assets/css/admin-push.css?v=settlement-1">
   <link rel="stylesheet" href="assets/css/theme-light.css?v=hub-md-list-2">
   <script defer src="./assets/js/analytics.js"></script>
@@ -942,7 +942,7 @@
               <div class="admin-section-head">
                 <div>
                   <h3>계좌이체 (KO)</h3>
-                  <p class="admin-page-lead muted">공식 계좌·허용 상품·입금 확인·지급. 신청만으로 자동 지급되지 않습니다.</p>
+                  <p class="admin-page-lead muted">공식 계좌·입금 확인·지급. 판매중 지급가능 상품은 카탈로그 기준으로 자동 포함됩니다. 신청만으로 자동 지급되지 않습니다.</p>
                 </div>
                 <div class="admin-pricing-actions">
                   <button type="button" class="secondary mini-btn" id="adminBankTransferReloadBtn">새로고침</button>
@@ -951,12 +951,8 @@
               </div>
               <div id="adminBankTransferMsg" class="admin-flash hidden"></div>
               <section class="admin-push-card">
-                <h4>운영 설정</h4>
+                <h4>공식 계좌</h4>
                 <div class="admin-settlement-form">
-                  <label class="admin-settlement-row" for="adminBankEnabled">
-                    <span>계좌이체 활성화</span>
-                    <input type="checkbox" id="adminBankEnabled">
-                  </label>
                   <label class="admin-settlement-row" for="adminBankName">
                     <span>은행</span>
                     <input id="adminBankName" type="text" value="카카오뱅크">
@@ -969,29 +965,11 @@
                     <span>예금주</span>
                     <input id="adminBankHolder" type="text" value="MidiAIStudio">
                   </label>
-                  <fieldset class="admin-settlement-row admin-bank-allow-mode">
-                    <legend>상품 허용 정책</legend>
-                    <label class="admin-bank-mode-option"><input type="radio" name="adminBankAllowMode" value="all_selling"> 판매중 전체 <span class="muted small">(신규 지급가능 상품 자동 포함)</span></label>
-                    <label class="admin-bank-mode-option"><input type="radio" name="adminBankAllowMode" value="selected" checked> 선택만 <span class="muted small">(아래에서 체크한 상품만)</span></label>
-                    <label class="admin-bank-mode-option"><input type="radio" name="adminBankAllowMode" value="disabled"> 상품 비활성 <span class="muted small">(계좌이체 버튼 없음)</span></label>
-                  </fieldset>
-                  <label class="admin-settlement-row" for="adminBankAllowCredits">
-                    <span>크레딧 상품 계좌이체 허용</span>
-                    <input type="checkbox" id="adminBankAllowCredits">
-                  </label>
-                  <div class="admin-settlement-row admin-bank-allowlist" id="adminBankAllowlistWrap">
-                    <span>선택 허용 상품 (빈 목록 = 구매 불가 · 라이브 카탈로그)</span>
-                    <div id="adminBankAllowedList" class="admin-bank-product-list"><p class="muted small">카탈로그 불러오는 중…</p></div>
-                    <div class="admin-bank-allow-actions">
-                      <button type="button" class="secondary mini-btn" id="adminBankAllowAll">전체 선택</button>
-                      <button type="button" class="secondary mini-btn" id="adminBankAllowNone">전체 해제</button>
-                    </div>
-                    <input id="adminBankAllowed" type="hidden" value="">
-                  </div>
                   <label class="admin-settlement-row" for="adminBankCopy">
-                    <span>구매 안내 문구</span>
-                    <textarea id="adminBankCopy" rows="4"></textarea>
+                    <span>구매 안내 문구 (선택)</span>
+                    <textarea id="adminBankCopy" rows="3"></textarea>
                   </label>
+                  <p class="muted small">판매중 기간권·Lifetime·크레딧(지급 지원 유형)은 별도 상품 설정 없이 계좌이체 대상입니다. 계좌 정보가 없으면 계좌이체만 막히고 카카오/카드는 그대로 동작합니다.</p>
                   <div id="adminBankHealth" class="admin-bank-health muted small" aria-live="polite">상태 확인 중…</div>
                 </div>
               </section>
@@ -1155,14 +1133,14 @@
     <div class="footer-copy">© <span id="year"></span> MidiAI Studio</div>
   </footer>
   <script>window.MIDIAI_BASE_PATH='./';</script>
-  <script src="./assets/js/admin-nav.js?v=catalog-bank-1"></script>
+  <script src="./assets/js/admin-nav.js?v=bank-final-1"></script>
   <script type="module" src="./assets/js/config.js?v=admin-access-1"></script>
-  <script type="module" src="./assets/js/app.js?v=catalog-bank-1"></script>
+  <script type="module" src="./assets/js/app.js?v=bank-final-1"></script>
   <script type="module" src="./assets/js/pricing-admin.js?v=purchase-license-orchestra-1"></script>
-  <script type="module" src="./assets/js/admin-console.js?v=catalog-bank-1"></script>
+  <script type="module" src="./assets/js/admin-console.js?v=bank-final-1"></script>
   <script type="module" src="./assets/js/admin-welcome-benefit.js?v=welcome-ui-5"></script>
   <script type="module" src="./assets/js/admin-push.js?v=push-1"></script>
   <script type="module" src="./assets/js/admin-settlement.js?v=settlement-1"></script>
-  <script type="module" src="./assets/js/admin-bank-transfer.js?v=catalog-bank-1"></script>
+  <script type="module" src="./assets/js/admin-bank-transfer.js?v=bank-final-1"></script>
 </body>
 </html>

@@ -1162,14 +1162,16 @@ async function loadPurchaseMethodsPassage(db, locale = 'ko') {
     const bankTransfer = require('./bankTransfer');
     const loaded = await bankTransfer.loadSettings(db);
     const s = loaded.settings || {};
-    bankEnabled = s.enabled === true && !!(s.bankName && s.accountNumber && s.accountHolder);
+    bankEnabled = typeof bankTransfer.isAccountConfigured === 'function'
+      ? bankTransfer.isAccountConfigured(s)
+      : !!(s.bankName && s.accountNumber && s.accountHolder);
     if (bankEnabled) {
       bankLine =
         loc === 'en'
-          ? 'Korea also offers official bank transfer when enabled in ops settings (exact amount; depositor name must match; confirmation via official support).'
+          ? 'Korea also offers official bank transfer for sellable paid products (exact amount; depositor name must match; confirmation via official support).'
           : loc === 'ja'
-            ? '韓国向けに公式口座振込が有効な場合のみ案内できます（正確な金額・名義一致・公式サポートで確認）。'
-            : '한국 구매 페이지에서 공식 계좌이체가 활성화된 경우 KakaoPay·카드와 함께 이용할 수 있습니다. 안내된 금액을 정확히 입금하고 입금자명을 맞춰 주세요. 입금 확인은 공식 1:1 문의/신청으로 진행됩니다.';
+            ? '韓国向けに公式口座振込を案内できます（正確な金額・名義一致・公式サポートで確認）。'
+            : '한국 구매 페이지에서 카카오페이/카드와 함께 공식 계좌이체를 이용할 수 있습니다. 안내된 금액을 정확히 입금하고 입금자명을 맞춰 주세요. 입금 확인은 공식 1:1 문의/신청으로 진행됩니다.';
     }
   } catch (_) {
     bankEnabled = false;
@@ -1178,7 +1180,7 @@ async function loadPurchaseMethodsPassage(db, locale = 'ko') {
     loc === 'en'
       ? [
           'Purchase methods by site language:',
-          '- Korean purchase page: KakaoPay / cards' + (bankEnabled ? ' + official bank transfer (if enabled).' : '.'),
+          '- Korean purchase page: KakaoPay / cards' + (bankEnabled ? ' + official bank transfer.' : '.'),
           '- English / Japanese purchase pages: PayPal only (no KakaoPay or bank transfer UI).',
           bankLine,
           'Never invent prices. Link users to the locale purchase page. Admin-only work (deposit confirm, refund, manual grant) requires official support — AI cannot complete those.'
@@ -1188,7 +1190,7 @@ async function loadPurchaseMethodsPassage(db, locale = 'ko') {
       : loc === 'ja'
         ? [
             '購入方法（サイト言語別）:',
-            '- 韓国の購入ページ: KakaoPay / カード' + (bankEnabled ? ' + 公式口座振込（有効時）。' : '。'),
+            '- 韓国の購入ページ: KakaoPay / カード' + (bankEnabled ? ' + 公式口座振込。' : '。'),
             '- 英語・日本語の購入ページ: PayPalのみ（KakaoPay・口座振込UIなし）。',
             bankLine,
             '価格を創作しないでください。ロケールの購入ページへ案内してください。入金確認・返金・手動付与は公式サポートのみです。'
@@ -1197,13 +1199,13 @@ async function loadPurchaseMethodsPassage(db, locale = 'ko') {
             .join('\n')
         : [
             '구매 수단 (사이트 언어 기준):',
-            '- 한국어 구매 페이지: 카카오페이/카드' + (bankEnabled ? ' + 공식 계좌이체(활성화된 경우).' : '.'),
+            '- 한국어 구매 페이지: 카카오페이/카드' + (bankEnabled ? ' + 공식 계좌이체.' : '.'),
             '- 영어/일본어 구매 페이지: PayPal만 (카카오페이·계좌이체 UI 없음).',
             bankLine,
             '가격을 임의로 만들지 마세요. 해당 언어 구매 페이지로 안내하세요. 입금 확인·환불·수동 지급은 공식 1:1 문의에서만 처리됩니다.'
           ]
-            .filter(Boolean)
-            .join('\n');
+          .filter(Boolean)
+          .join('\n');
   return {
     id: 'live-purchase-methods',
     priority: 1,

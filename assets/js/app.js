@@ -1,5 +1,5 @@
 import { applyGuidesI18n } from './guides-i18n.js?v=20260720-drop-zone';
-import { initSupportChat, applySupportChatBranding } from './support-chat.js?v=support-bank-v2';
+import { initSupportChat, applySupportChatBranding } from './support-chat.js?v=bank-final-1';
 import { initTheme, readPreference, setThemePreference } from './theme.js?v=theme-2';
 import {
   ensurePricing,
@@ -2603,9 +2603,10 @@ async function openPurchaseConfirmModal(){
     ? creditPriceText
     : (pass ? passPriceText : (paypalCheckout && !getCatalogFxRate() ? confirmingLabel : purchaseDisplayPrice()));
   const bankReady = bankTransferCanApplyNow();
+  // Do not hardcode Kakao as the selected method before the user picks a button.
   const methodLabel = paypalCheckout
     ? 'PayPal'
-    : (bankReady ? (pt.payMethodKakaoOrBank || '카카오페이 / 계좌이체') : pt.kakaoPay);
+    : (bankReady ? (lang==='ko' ? '아래에서 선택' : (pt.payMethodKakaoOrBank || 'KakaoPay / Bank')) : pt.kakaoPay);
   const rows = points
     ? [
         ...(packDiscounted && !paypalCheckout ? [[ listLabel, formatKrw(packList) ], [ discLabel, `${creditPack.discountPercent}%` ]] : []),
@@ -2644,7 +2645,7 @@ async function openPurchaseConfirmModal(){
         <span class="kakao-mark">pay</span><strong>${esc(payLabel)}</strong>
       </button>`
     : '';
-  const bankGrantHint = points ? '입금 확인 후 크레딧 지급' : '입금 확인 후 이용권 지급';
+  const bankGrantHint = points ? '관리자 확인 후 크레딧 지급' : '관리자 확인 후 이용권 지급';
   const bankPayHtml = bankReady
     ? `<button type="button" class="secondary purchase-bank-btn" data-purchase-modal="bank">
         <strong>계좌이체</strong>
@@ -2653,7 +2654,7 @@ async function openPurchaseConfirmModal(){
     : '';
   const methodHint = purchaseUsesKakao()
     ? (bankReady
-      ? `<p class="purchase-modal-methods">결제 수단: <b>카카오페이</b> · <b>카드</b> · <b>계좌이체</b></p>`
+      ? `<p class="purchase-modal-methods">결제 수단을 선택하세요. <b>카카오페이/카드</b>(결제 후 자동 지급) · <b>계좌이체</b>(관리자 확인 후 지급)</p>`
       : `<p class="purchase-modal-methods">결제 수단: <b>카카오페이</b> · <b>카드</b></p>`)
     : '';
   const paypalPane = paypalCheckout
@@ -2833,13 +2834,16 @@ async function loadBankTransferPublicConfig(){
   }
 }
 
-/** Feature ready: enabled + complete account fields from server (no product gate). */
+/**
+ * Feature ready: official account configured.
+ * Ignores obsolete enabled / allowMode / allowlist / allowCreditProducts gates.
+ */
 function bankTransferFeatureReady(){
   const cfg = bankTransferPublicConfig;
+  if(!cfg) return false;
+  if(cfg.accountConfigured === false) return false;
   return !!(
-    cfg
-    && cfg.enabled === true
-    && String(cfg.bankName || '').trim()
+    String(cfg.bankName || '').trim()
     && String(cfg.accountNumber || '').trim()
     && String(cfg.accountHolder || '').trim()
   );
@@ -2889,31 +2893,14 @@ function bankTransferSelectedProductSellable(){
 }
 
 /**
- * Bank product eligibility — FE/BE identical allowMode semantics.
- * - disabled → none
- * - all_selling → grant-supported sellable products (new catalog SKUs auto-eligible)
- * - selected → allowedProductIds only (empty = none)
- * Legacy configs without allowMode behave as selected.
+ * Bank product eligibility — catalog sellable + grant-supported.
+ * Obsolete allowMode / allowedProductIds / allowCreditProducts / enabled:false never block.
  */
 function bankTransferEnabledForSelectedProduct(){
   if(!bankTransferFeatureReady()) return false;
-  const cfg = bankTransferPublicConfig || {};
-  const mode = String(cfg.allowMode || 'selected').toLowerCase();
-  if(mode === 'disabled') return false;
   const kind = bankTransferGrantKindForSelectedProduct();
   if(!kind) return false;
-  if(kind === 'credit' && cfg.allowCreditProducts !== true) return false;
-  if(!bankTransferSelectedProductSellable()) return false;
-  if(mode === 'all_selling') return true;
-  if(mode === 'selected'){
-    const pid = String(selectedPurchaseId || '').toUpperCase();
-    const allowed = Array.isArray(cfg.allowedProductIds)
-      ? cfg.allowedProductIds.map((x) => String(x).toUpperCase()).filter(Boolean)
-      : [];
-    if(!allowed.length || !pid || !allowed.includes(pid)) return false;
-    return true;
-  }
-  return false;
+  return bankTransferSelectedProductSellable();
 }
 
 /** Can show/submit bank purchase apply UI (login required; submit re-checks server). */
@@ -3077,14 +3064,12 @@ function bindBankTransferPurchaseUi(){
         await loadBankTransferPublicConfig();
         bankTransferPublicConfig = {
           ...(bankTransferPublicConfig || {}),
+          accountConfigured: true,
           enabled: true,
           bankName: '카카오뱅크',
           accountNumber: '0000-00-0000000',
           accountHolder: 'QA',
           userCopyKo: 'QA 계좌이체 안내',
-          allowMode: 'all_selling',
-          allowedProductIds: [],
-          allowCreditProducts: true,
           ...patch
         };
         bankTransferConfigLoaded = true;
@@ -3092,6 +3077,10 @@ function bindBankTransferPurchaseUi(){
       },
       disableBank(){
         if(!bankTransferPublicConfig) bankTransferPublicConfig = {};
+        bankTransferPublicConfig.accountConfigured = false;
+        bankTransferPublicConfig.bankName = '';
+        bankTransferPublicConfig.accountNumber = '';
+        bankTransferPublicConfig.accountHolder = '';
         bankTransferPublicConfig.enabled = false;
         bankTransferConfigLoaded = true;
         return bankTransferPublicConfig;
@@ -3115,8 +3104,7 @@ function renderBankTransferSuccess(result){
     <p class="purchase-modal-lead">입금 확인 요청이 접수되었습니다. 관리자 확인 후 ${esc(successGrantNoun)}이 지급됩니다. 신청만으로 즉시 지급되지 않습니다.</p>
     ${requestId ? `<p class="purchase-modal-lead">신청 ID: <strong>${esc(requestId)}</strong></p>` : ''}
     <div class="purchase-modal-actions">
-      <a class="secondary" href="${esc(ticketHref)}">1:1 문의 확인</a>
-      <a class="ghost" href="./account.html">구매 내역</a>
+      <a class="secondary" href="${esc(ticketHref)}">나의 문의 확인</a>
       <button type="button" class="primary" data-purchase-modal="close">닫기</button>
     </div>`;
 }
@@ -7103,8 +7091,9 @@ function ticketShell(t, detail=false, admin=false){
     const summary = (t.aiIntakeSummary || t.aiSummary)
       ? `<div class="admin-ticket-ai-summary"><b>AI 상담 연계 요약</b>\n${esc(t.aiIntakeSummary || t.aiSummary)}${t.linkedAiSessionId ? `\n(참조 세션: ${esc(t.linkedAiSessionId)})` : ''}</div>`
       : '';
+    const bankReqId = t.bankTransferFields?.requestId || t.bankTransferRequestId || t.linkedBankTransferRequestId || '';
     const bankBlock = t.bankTransferFields
-      ? `<div class="admin-ticket-ai-summary"><b>계좌이체 입금 확인</b>\n신청 ID: ${esc(t.bankTransferFields.requestId||t.bankTransferRequestId||'')}\n상품: ${esc(t.bankTransferFields.productName||'')} (${esc(t.bankTransferFields.productId||'')})\n금액: ${esc(String(t.bankTransferFields.amount||''))} ${esc(t.bankTransferFields.currency||'')}\n입금자: ${esc(t.bankTransferFields.depositorName||'')}\n입금일시: ${esc(t.bankTransferFields.depositAt||'')}\n상태: ${esc(t.bankTransferFields.status||'')}</div>`
+      ? `<div class="admin-ticket-ai-summary"><b>계좌이체 입금 확인</b>\n신청 ID: ${esc(bankReqId)}\n상품: ${esc(t.bankTransferFields.productName||'')} (${esc(t.bankTransferFields.productId||'')})\n금액: ${esc(String(t.bankTransferFields.amount||''))} ${esc(t.bankTransferFields.currency||'')}\n입금자: ${esc(t.bankTransferFields.depositorName||'')}\n입금일시: ${esc(t.bankTransferFields.depositAt||'')}\n상태: ${esc(t.bankTransferFields.status||'')}${admin && bankReqId ? `\n<div class="admin-ticket-reply-actions" style="margin-top:8px"><button type="button" class="secondary mini-btn" data-bt-ticket-act="confirm_deposit" data-bt-id="${esc(bankReqId)}">입금확인</button><button type="button" class="primary mini-btn" data-bt-ticket-act="confirm_and_grant" data-bt-id="${esc(bankReqId)}">확인+지급</button><button type="button" class="secondary mini-btn" data-bt-ticket-act="grant" data-bt-id="${esc(bankReqId)}">지급</button><a class="secondary mini-btn" href="./admin.html?tab=bankTransfer">계좌이체 관리</a></div>` : ''}</div>`
       : '';
     return `<article class="hub-post-detail"><div class="post-card-head"><div class="post-kicker">공식 1:1 문의</div><h1>${esc(t.title||'')}</h1><div class="post-meta-grid"><span>${statusBadge(t.status,t)}</span><span><em>작성일</em><b>${esc(fmtShortDate(t.createdAt))}</b></span>${metaExtra}</div></div>${summary}${bankBlock}<div class="post-body-content hub-post-body">${nl2br(t.content||'')}</div>${ticketAttachmentsHtml(t.attachments)}${actions}<section class="hub-replies-panel" id="ticketReplies"><h3>대화</h3><div class="ticket-replies hub-reply-list" data-replies="${esc(t.id)}"></div>${form}</section></article>`;
   }
@@ -7253,6 +7242,15 @@ function bindTicketActions(root=document){
     if(btn.dataset.bound) return;
     btn.dataset.bound='1';
     btn.addEventListener('click',()=>requestTicketHumanHandoff(btn.dataset.ticketHandoff));
+  });
+  root.querySelectorAll('[data-bt-ticket-act]').forEach(btn=>{
+    if(btn.dataset.bound) return;
+    btn.dataset.bound='1';
+    btn.addEventListener('click', (e)=>{
+      e.preventDefault();
+      e.stopPropagation();
+      runAdminBankTicketAction(btn.getAttribute('data-bt-ticket-act'), btn.getAttribute('data-bt-id'));
+    });
   });
 }
 async function requestTicketHumanHandoff(_ticketId){
@@ -8680,7 +8678,17 @@ function renderAdminTicketTable(){
       <td colspan="6"><div class="admin-ticket-expand-inner">
         <div class="admin-ticket-meta">${metaBits}</div>
         ${(t.aiIntakeSummary || t.aiSummary) ? `<div class="admin-ticket-ai-summary"><b>AI 상담 연계 요약</b>\n${esc(t.aiIntakeSummary || t.aiSummary)}${t.linkedAiSessionId ? `\n참조 세션: ${esc(t.linkedAiSessionId)}` : ''}</div>` : ''}
-        ${t.bankTransferFields ? `<div class="admin-ticket-ai-summary"><b>계좌이체</b>\nID: ${esc(t.bankTransferFields.requestId || t.bankTransferRequestId || '')} · ${esc(t.bankTransferFields.productName || '')} · ${esc(String(t.bankTransferFields.amount || ''))} ${esc(t.bankTransferFields.currency || '')} · ${esc(t.bankTransferFields.depositorName || '')} · ${esc(t.bankTransferFields.status || '')}</div>` : ''}
+        ${(() => {
+          const bankReqId = t.bankTransferFields?.requestId || t.bankTransferRequestId || t.linkedBankTransferRequestId || '';
+          if(!t.bankTransferFields) return '';
+          return `<div class="admin-ticket-ai-summary"><b>계좌이체</b>\nID: ${esc(bankReqId)} · ${esc(t.bankTransferFields.productName || '')} · ${esc(String(t.bankTransferFields.amount || ''))} ${esc(t.bankTransferFields.currency || '')} · ${esc(t.bankTransferFields.depositorName || '')} · ${esc(t.bankTransferFields.status || '')}
+          ${bankReqId ? `<div class="admin-ticket-reply-actions" style="margin-top:8px">
+            <button type="button" class="secondary mini-btn" data-bt-ticket-act="confirm_deposit" data-bt-id="${esc(bankReqId)}">입금확인</button>
+            <button type="button" class="primary mini-btn" data-bt-ticket-act="confirm_and_grant" data-bt-id="${esc(bankReqId)}">확인+지급</button>
+            <button type="button" class="secondary mini-btn" data-bt-ticket-act="grant" data-bt-id="${esc(bankReqId)}">지급</button>
+            <a class="secondary mini-btn" href="./admin.html?tab=bankTransfer">계좌이체 관리</a>
+          </div>` : ''}</div>`;
+        })()}
         <div class="admin-ticket-replies-block admin-chat-thread-wrap">
           <h4>${isOfficialSupportTicket(t) ? '실시간 대화' : 'AI 상담 기록 (읽기 전용)'}</h4>
           <div class="admin-ticket-replies admin-chat-thread" data-replies="${esc(t.id)}"></div>
@@ -8702,11 +8710,28 @@ function renderAdminTicketTable(){
   bindAdminTicketTable(box);
   mountAdminTicketExpandPanel(box);
 }
+async function runAdminBankTicketAction(action, orderId){
+  if(!action || !orderId) return;
+  const memo = window.prompt('관리 메모 (선택) — 답변/종료와 별도 지급 작업입니다.', '') || '';
+  try{
+    await callFunctionJson('manageBankTransferAdmin', { action, orderId, requestId: orderId, memo });
+    adminFlash?.('계좌이체 처리 완료');
+  }catch(err){
+    alert(err?.message || '계좌이체 처리 실패');
+  }
+}
 function bindAdminTicketTable(box){
   if(!box) return;
   if(!box.dataset.ticketTableBound){
     box.dataset.ticketTableBound='1';
     box.addEventListener('click', (e)=>{
+      const bankBtn = e.target.closest('[data-bt-ticket-act]');
+      if(bankBtn){
+        e.preventDefault();
+        e.stopPropagation();
+        runAdminBankTicketAction(bankBtn.getAttribute('data-bt-ticket-act'), bankBtn.getAttribute('data-bt-id'));
+        return;
+      }
       const expandBtn = e.target.closest('[data-ticket-expand]');
       if(expandBtn){
         e.preventDefault();

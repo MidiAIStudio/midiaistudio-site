@@ -1,6 +1,10 @@
 /**
- * Official KO bank-transfer purchase — ops settings + request + admin confirm/grant.
+ * Official KO bank-transfer purchase — account settings + request + admin confirm/grant.
  * Never auto-grants on user request alone. Reuses entitlementGrants + license write patterns.
+ *
+ * Final policy: every KO sellable paid catalog product with a supported grant kind
+ * (pass / lifetime / credit) can use bank. Obsolete enable/allowMode/allowlist/credit flags
+ * are ignored for eligibility (kept only for backward-compatible reads of old docs).
  */
 'use strict';
 
@@ -8,7 +12,6 @@ const admin = require('firebase-admin');
 const catalogEngine = require('./catalogEngine');
 const passEntitlement = require('./passEntitlement');
 const userNotify = require('./userNotify');
-const adminPush = require('./adminPush');
 const creditPurchase = require('./creditPurchase');
 
 const SETTINGS_COL = 'bankTransferSettings';
@@ -24,18 +27,18 @@ const STATUS = {
   GRANT_FAILED: 'grant_failed'
 };
 
-/** Product selection policy for bank. Eligibility never hardcodes current SKU ids. */
+/** @deprecated Obsolete product-selection modes — ignored for eligibility. Kept for old-doc reads. */
 const ALLOW_MODES = Object.freeze(['all_selling', 'selected', 'disabled']);
 
 const DEFAULT_SETTINGS = {
-  enabled: false,
+  // Legacy field — no longer gates eligibility. Public config reports ready from account fields.
+  enabled: true,
   bankName: '카카오뱅크',
   accountNumber: '3333-37-8700109',
   accountHolder: 'MidiAIStudio',
   userCopyKo:
-    '공식 계좌이체로 구매할 수 있습니다. 안내된 금액을 정확히 입금해 주세요. 입금자명은 신청서와 같아야 하며, 같은 건을 중복 신청하지 마세요. 입금 확인·지급이 완료되면 알림으로 안내됩니다. 입금 정보가 일치하지 않으면 1:1 문의가 필요할 수 있습니다.',
-  // New installs default to catalog-driven all-selling (credits included).
-  // Existing Firestore docs without allowMode stay in selected-mode compat (not rewritten).
+    '공식 계좌이체로 구매할 수 있습니다. 안내된 금액을 정확히 입금해 주세요. 입금자명은 신청서와 같아야 하며, 같은 건을 중복 신청하지 마세요. 입금 확인·지급이 완료되면 알림으로 안내됩니다.',
+  // Obsolete — ignored for blocking. Preserved on old docs for audit/compat reads only.
   allowMode: 'all_selling',
   allowedProductIds: [],
   allowCreditProducts: true
@@ -52,40 +55,39 @@ function normalizeProductId(raw) {
   return catalogEngine.normalizeProductId(raw || '');
 }
 
-/**
- * Resolve allowMode with safe compat:
- * - Explicit allowMode wins
- * - Legacy docs (allowedProductIds / allowCreditProducts only) → selected (do not rewrite to all_selling)
- */
+/** @deprecated Obsolete — allowMode is ignored for eligibility. */
 function resolveAllowMode(data) {
   const raw = String((data && data.allowMode) || '').trim().toLowerCase();
   if (ALLOW_MODES.includes(raw)) return raw;
   return 'selected';
 }
 
+function isAccountConfigured(settings) {
+  return !!(
+    settings &&
+    String(settings.bankName || '').trim() &&
+    String(settings.accountNumber || '').trim() &&
+    String(settings.accountHolder || '').trim()
+  );
+}
+
 function normalizeSettings(raw) {
   const data = raw && typeof raw === 'object' ? raw : {};
-  const fromDefaultTemplate = data === DEFAULT_SETTINGS;
-  // Explicit empty allowlist = none allowed in selected mode (safe).
   let allowed;
   if (Array.isArray(data.allowedProductIds)) {
     allowed = [...new Set(data.allowedProductIds.map(normalizeProductId).filter(Boolean))];
   } else {
     allowed = [];
   }
-  const allowMode = fromDefaultTemplate
-    ? DEFAULT_SETTINGS.allowMode
-    : resolveAllowMode(data);
-  // Credits: respect stored flag. Missing flag → true for all_selling / defaults, else false (legacy).
-  let allowCreditProducts;
-  if (Object.prototype.hasOwnProperty.call(data, 'allowCreditProducts')) {
-    allowCreditProducts = data.allowCreditProducts === true;
-  } else if (allowMode === 'all_selling' || fromDefaultTemplate) {
-    allowCreditProducts = true;
-  } else {
-    allowCreditProducts = false;
-  }
+  // Read obsolete fields for compat/audit only — they never block sellable supported products.
+  const allowMode = Object.prototype.hasOwnProperty.call(data, 'allowMode')
+    ? resolveAllowMode(data)
+    : DEFAULT_SETTINGS.allowMode;
+  const allowCreditProducts = Object.prototype.hasOwnProperty.call(data, 'allowCreditProducts')
+    ? data.allowCreditProducts === true
+    : true;
   return {
+    // Legacy enabled is retained for storage/audit; eligibility uses accountConfigured only.
     enabled: data.enabled === true,
     bankName: String(data.bankName || DEFAULT_SETTINGS.bankName).trim() || DEFAULT_SETTINGS.bankName,
     accountNumber: String(data.accountNumber || DEFAULT_SETTINGS.accountNumber).trim() || DEFAULT_SETTINGS.accountNumber,
@@ -99,16 +101,25 @@ function normalizeSettings(raw) {
   };
 }
 
+/**
+ * Public ops config for FE.
+ * Cutover-safe: when account is configured, expose ready=true / enabled=true / all_selling
+ * so older FE that still checks obsolete flags still shows bank for sellable products.
+ */
 function publicSettings(settings) {
+  const configured = isAccountConfigured(settings);
   return {
-    enabled: settings.enabled === true,
+    accountConfigured: configured,
+    // Old FE gates on enabled — report ready from account, not stored enabled:false.
+    enabled: configured,
     bankName: settings.bankName,
     accountNumber: settings.accountNumber,
     accountHolder: settings.accountHolder,
     userCopyKo: settings.userCopyKo,
-    allowMode: settings.allowMode || 'selected',
-    allowedProductIds: settings.allowedProductIds.slice(),
-    allowCreditProducts: settings.allowCreditProducts === true
+    // Obsolete fields returned as non-blocking defaults for old FE cutover.
+    allowMode: 'all_selling',
+    allowedProductIds: [],
+    allowCreditProducts: true
   };
 }
 
@@ -128,34 +139,31 @@ async function assertAdminUid(db, uid) {
   }
 }
 
+/** Admin save: official account + optional user notice only. Obsolete gates are not written from UI. */
 async function saveSettings(db, body, uid) {
   await assertAdminUid(db, uid);
   const prev = (await loadSettings(db)).settings;
-  const bodyMode = body && body.allowMode != null ? resolveAllowMode(body) : prev.allowMode;
   const next = normalizeSettings({
     ...prev,
-    ...body,
-    allowMode: bodyMode,
-    enabled: body && body.enabled === true,
-    allowCreditProducts: body && Object.prototype.hasOwnProperty.call(body, 'allowCreditProducts')
-      ? body.allowCreditProducts === true
-      : prev.allowCreditProducts === true,
-    allowedProductIds: Array.isArray(body && body.allowedProductIds)
-      ? body.allowedProductIds
-      : prev.allowedProductIds
+    bankName: body && body.bankName != null ? body.bankName : prev.bankName,
+    accountNumber: body && body.accountNumber != null ? body.accountNumber : prev.accountNumber,
+    accountHolder: body && body.accountHolder != null ? body.accountHolder : prev.accountHolder,
+    userCopyKo: body && body.userCopyKo != null ? body.userCopyKo : prev.userCopyKo
   });
-  if (!next.bankName || !next.accountNumber || !next.accountHolder) {
+  if (!isAccountConfigured(next)) {
     throw httpError(400, '은행·계좌·예금주 정보가 필요합니다.', 'SETTINGS_INCOMPLETE');
   }
   const stored = {
-    enabled: next.enabled,
+    // Keep account always "on" for any leftover readers; eligibility ignores this flag.
+    enabled: true,
     bankName: next.bankName,
     accountNumber: next.accountNumber,
     accountHolder: next.accountHolder,
     userCopyKo: next.userCopyKo,
-    allowMode: next.allowMode,
-    allowedProductIds: next.allowedProductIds,
-    allowCreditProducts: next.allowCreditProducts,
+    // Preserve obsolete fields as-is (do not delete ops history); stop exposing them in admin UI.
+    allowMode: prev.allowMode || 'all_selling',
+    allowedProductIds: Array.isArray(prev.allowedProductIds) ? prev.allowedProductIds : [],
+    allowCreditProducts: true,
     updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     updatedBy: String(uid || '')
   };
@@ -163,22 +171,16 @@ async function saveSettings(db, body, uid) {
   await db.collection(AUDIT_COL).add({
     action: 'settings_save',
     before: {
-      enabled: prev.enabled,
       bankName: prev.bankName,
       accountNumber: prev.accountNumber,
       accountHolder: prev.accountHolder,
-      allowMode: prev.allowMode,
-      allowedProductIds: prev.allowedProductIds,
-      allowCreditProducts: prev.allowCreditProducts
+      userCopyKo: prev.userCopyKo
     },
     after: {
-      enabled: next.enabled,
       bankName: next.bankName,
       accountNumber: next.accountNumber,
       accountHolder: next.accountHolder,
-      allowMode: next.allowMode,
-      allowedProductIds: next.allowedProductIds,
-      allowCreditProducts: next.allowCreditProducts
+      userCopyKo: next.userCopyKo
     },
     actorUid: String(uid || ''),
     createdAt: admin.firestore.FieldValue.serverTimestamp()
@@ -210,7 +212,6 @@ function resolveGrantKind(productOrId, maybeProduct) {
   if (type === 'credit_pack' || type === 'credits' || type === 'credit') return 'credit';
   if (type === 'full_pass' || type === 'pass' || type === 'period') return 'pass';
   if (type === 'lifetime') return 'lifetime';
-  // Pattern/type helpers from catalogEngine (not selling-SKU allowlists).
   if (catalogEngine.isCreditProductId(pid)) return 'credit';
   if (catalogEngine.isPassProductId(pid)) return 'pass';
   if (pid === 'LIFETIME') return 'lifetime';
@@ -223,28 +224,14 @@ function isSellableCatalogStatus(status) {
 }
 
 /**
- * Policy check after catalog load. FE/BE identical semantics.
- * - disabled → none
- * - all_selling → any grant-supported sellable KO product (future SKUs auto-eligible)
- * - selected → must be in allowedProductIds (empty = none)
+ * Eligibility after catalog load. Obsolete allowMode / allowlist / allowCreditProducts
+ * and enabled:false NEVER block a sellable grant-supported product.
  */
-function assertProductAllowedBySettings(settings, charged) {
-  const mode = String((settings && settings.allowMode) || 'selected');
-  if (mode === 'disabled') {
-    throw httpError(403, '계좌이체 상품 선택이 비활성화되어 있습니다.', 'BANK_PRODUCTS_DISABLED');
-  }
+function assertProductAllowedBySettings(_settings, charged) {
   const pid = normalizeProductId(charged && charged.productId);
   const grantKind = charged && charged.grantKind ? charged.grantKind : resolveGrantKind(charged || pid);
   if (!grantKind) {
     throw httpError(400, '이 상품 유형은 계좌이체 지급을 지원하지 않습니다.', 'GRANT_TYPE_UNSUPPORTED');
-  }
-  if (grantKind === 'credit' && settings.allowCreditProducts !== true) {
-    throw httpError(403, '크레딧 상품은 계좌이체로 구매할 수 없습니다.', 'CREDIT_BANK_DISABLED');
-  }
-  if (mode === 'all_selling') return grantKind;
-  const allowed = Array.isArray(settings.allowedProductIds) ? settings.allowedProductIds : [];
-  if (!allowed.length || !allowed.includes(pid)) {
-    throw httpError(403, '이 상품은 계좌이체로 구매할 수 없습니다.', 'PRODUCT_NOT_ALLOWED');
   }
   return grantKind;
 }
@@ -303,7 +290,7 @@ async function loadKrProduct(db, productId, loadRegionCharge) {
   };
 }
 
-/** Live catalog rows for admin bank UI (grant-supported types only). */
+/** Live catalog rows for admin reference (grant-supported types only). Not an allowlist UI. */
 async function listCatalogProductsForBank(db) {
   const snap = await db.collection('products').limit(300).get();
   const rows = [];
@@ -368,10 +355,8 @@ async function createBankTransferRequest(db, user, body, { loadRegionCharge }) {
   if (!depositAtRaw) throw httpError(400, '입금 일시를 입력해 주세요.', 'DEPOSIT_AT_REQUIRED');
 
   const { settings } = await loadSettings(db);
-  if (!settings.enabled) {
-    throw httpError(403, '계좌이체 구매가 현재 비활성화되어 있습니다.', 'BANK_TRANSFER_DISABLED');
-  }
-  if (!settings.bankName || !settings.accountNumber || !settings.accountHolder) {
+  // enabled:false / empty allowlist / allowMode must NOT block. Account validity only.
+  if (!isAccountConfigured(settings)) {
     throw httpError(503, '계좌이체 안내 정보가 준비되지 않았습니다.', 'BANK_TRANSFER_NOT_CONFIGURED');
   }
 
@@ -452,8 +437,7 @@ async function createBankTransferRequest(db, user, body, { loadRegionCharge }) {
     discountPercent: charged.discountPercent || 0,
     durationDays: charged.durationDays || 0,
     creditAmount: isCredit ? charged.creditAmount : 0,
-    pricingVersion: charged.pricingVersion || 1,
-    allowMode: settings.allowMode
+    pricingVersion: charged.pricingVersion || 1
   };
   batch.set(orderRef, {
     uid: user.uid,
@@ -480,10 +464,7 @@ async function createBankTransferRequest(db, user, body, { loadRegionCharge }) {
       ...accountSnapshot,
       depositorName,
       depositAt: depositAtRaw,
-      userCopySnapshot: settings.userCopyKo,
-      allowModeSnapshot: settings.allowMode,
-      allowedProductIdsSnapshot: settings.allowedProductIds.slice(),
-      allowCreditProductsSnapshot: settings.allowCreditProducts === true
+      userCopySnapshot: settings.userCopyKo
     },
     accountSnapshot,
     depositorName,
@@ -1043,7 +1024,6 @@ async function adminAct(db, body, adminUid, { loadRegionCharge }) {
   }
   if (action === 'list') {
     const statusFilter = String((body && body.status) || 'all').toLowerCase();
-    // Prefer paymentMethod equality (auto single-field index). Fallback scans recent orders.
     let rows = [];
     try {
       const snap = await db.collection('orders').where('paymentMethod', '==', 'bank_transfer').limit(200).get();
@@ -1077,7 +1057,7 @@ async function adminAct(db, body, adminUid, { loadRegionCharge }) {
   const memo = String((body && body.memo) || '').trim().slice(0, 500);
   const now = admin.firestore.FieldValue.serverTimestamp();
 
-  if (action === 'confirm_deposit') {
+  if (action === 'confirm_deposit' || action === 'confirm_and_grant') {
     if (
       order.status === STATUS.COMPLETED &&
       (order.licenseIssued === true || order.creditsGranted === true)
@@ -1135,8 +1115,8 @@ async function adminAct(db, body, adminUid, { loadRegionCharge }) {
           { merge: true }
         );
     }
-    // Confirm ≠ grant. Optional autoGrant flag for admin convenience.
-    if (body && body.alsoGrant === true) {
+    // confirm_and_grant or alsoGrant → grant after confirm. Reply/close never grants.
+    if (action === 'confirm_and_grant' || (body && body.alsoGrant === true)) {
       const fresh = (await orderRef.get()).data() || {};
       return grantFromBankOrder(db, orderId, fresh, adminUid);
     }
@@ -1284,6 +1264,7 @@ module.exports = {
   normalizeSettings,
   resolveAllowMode,
   publicSettings,
+  isAccountConfigured,
   loadSettings,
   saveSettings,
   createBankTransferRequest,
