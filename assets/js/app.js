@@ -1967,9 +1967,15 @@ function pointCopy(){
     payMethod:'결제수단',
     payAccount:'결제 계정',
     kakaoPay:'카카오페이',
-    confirmLeadCredits:(n)=>`결제 완료 후 해당 계정에 이용권이 지급됩니다.`,
-    confirmLeadLifetime:'결제 완료 후 해당 계정에 Lifetime Full이 지급됩니다.',
-    confirmLeadPass:(days)=>`결제 완료 후 해당 계정에 ${days}일 Full 이용권이 지급됩니다.`,
+    confirmLeadCredits:(n)=>`결제 완료 후 크레딧이 지급됩니다.`,
+    confirmLeadLifetime:'결제 완료 후 이용권이 지급됩니다.',
+    confirmLeadPass:(days)=>`결제 완료 후 이용권이 지급됩니다.`,
+    confirmLeadCreditsBank:(n)=>`관리자 입금 확인 후 크레딧이 지급됩니다.`,
+    confirmLeadPassBank:(days)=>`관리자 입금 확인 후 이용권이 지급됩니다.`,
+    confirmLeadLifetimeBank:'관리자 입금 확인 후 이용권이 지급됩니다.',
+    payMethodKakaoOrBank:'카카오페이 / 계좌이체',
+    bankTransferMethod:'계좌이체',
+    kakaoOrBankMethod:'카카오페이 / 계좌이체',
     cancel:'취소',
     payNow:(price)=>`${price} 결제`,
     openingPay:'결제창 여는 중...',
@@ -2596,12 +2602,16 @@ async function openPurchaseConfirmModal(){
   const priceText = points
     ? creditPriceText
     : (pass ? passPriceText : (paypalCheckout && !getCatalogFxRate() ? confirmingLabel : purchaseDisplayPrice()));
+  const bankReady = bankTransferCanApplyNow();
+  const methodLabel = paypalCheckout
+    ? 'PayPal'
+    : (bankReady ? (pt.payMethodKakaoOrBank || '카카오페이 / 계좌이체') : pt.kakaoPay);
   const rows = points
     ? [
         ...(packDiscounted && !paypalCheckout ? [[ listLabel, formatKrw(packList) ], [ discLabel, `${creditPack.discountPercent}%` ]] : []),
         [payLabelKey, priceText],
         [pt.grantLabelShort || pt.grantLabel || '지급', `${credits} Credits`],
-        [pt.payMethod, paypalCheckout ? 'PayPal' : pt.kakaoPay],
+        [pt.payMethod, methodLabel],
         [pt.payAccount, email]
       ]
     : pass
@@ -2611,7 +2621,7 @@ async function openPurchaseConfirmModal(){
           [pt.licenseLabel, passLicenseLabel],
           [pt.usageLifetime?.[0]?.title || (lang==='ja' ? 'AI変換' : lang==='en' ? 'AI conversion' : 'AI 변환'), pt.aiUnlimited],
           [pt.termLabel, termValue],
-          [pt.payMethod, paypalCheckout ? 'PayPal' : pt.kakaoPay],
+          [pt.payMethod, methodLabel],
           [pt.payAccount, email]
         ]
       : [
@@ -2620,7 +2630,7 @@ async function openPurchaseConfirmModal(){
           [pt.licenseLabel, pt.unlimitedTitle || 'Lifetime Full'],
           [pt.usageLifetime?.[0]?.title || (lang==='ja' ? 'AI変換' : lang==='en' ? 'AI conversion' : 'AI 변환'), pt.aiUnlimited],
           [pt.termLabel, pt.termPermanent],
-          [pt.payMethod, paypalCheckout ? 'PayPal' : pt.kakaoPay],
+          [pt.payMethod, methodLabel],
           [pt.payAccount, email]
         ];
   const lead = points
@@ -2634,11 +2644,11 @@ async function openPurchaseConfirmModal(){
         <span class="kakao-mark">pay</span><strong>${esc(payLabel)}</strong>
       </button>`
     : '';
-  const bankReady = bankTransferCanApplyNow();
+  const bankGrantHint = points ? '입금 확인 후 크레딧 지급' : '입금 확인 후 이용권 지급';
   const bankPayHtml = bankReady
     ? `<button type="button" class="secondary purchase-bank-btn" data-purchase-modal="bank">
         <strong>계좌이체</strong>
-        <span class="purchase-bank-btn-hint">입금 확인 후 지급</span>
+        <span class="purchase-bank-btn-hint">${esc(bankGrantHint)}</span>
       </button>`
     : '';
   const methodHint = purchaseUsesKakao()
@@ -2836,36 +2846,107 @@ function bankTransferFeatureReady(){
 }
 
 /**
- * Empty allowlist = none allowed (FE/BE identical, safe default).
- * Credits stay off unless allowCreditProducts is explicitly true.
+ * Grant kind from live selection / catalog type — not a hardcoded selling-SKU list.
+ * Mirrors functions/bankTransfer.resolveGrantKind.
+ */
+function bankTransferGrantKindForSelectedProduct(){
+  const pid = String(selectedPurchaseId || '').toUpperCase();
+  if(!pid) return null;
+  if(/^MIRELO_CREDIT_/.test(pid)) return null;
+  if(isPointCheckout() || /^CREDIT_/.test(pid)) return 'credit';
+  if(isPassCheckout() || (typeof isPassProductId === 'function' && isPassProductId(pid))) return 'pass';
+  if(pid === 'LIFETIME') return 'lifetime';
+  return null;
+}
+
+/** Selected product still sellable on the purchase page (catalog-driven). */
+function bankTransferSelectedProductSellable(){
+  const kind = bankTransferGrantKindForSelectedProduct();
+  if(!kind) return false;
+  if(kind === 'credit'){
+    if(!isCreditPurchaseEnabled()) return false;
+    const pack = selectedPointPack();
+    if(!pack) return false;
+    const st = String(pack.status || pack.saleStatus || 'active').toLowerCase();
+    if(pack.saleOk === false) return false;
+    if(st === 'paused' || st === 'archived' || st === 'hidden' || st === 'discontinued') return false;
+    return true;
+  }
+  if(kind === 'pass'){
+    const pack = selectedPassPack();
+    if(!pack) return false;
+    const st = String(pack.status || pack.saleStatus || 'active').toLowerCase();
+    if(pack.saleOk === false) return false;
+    if(st === 'paused' || st === 'archived' || st === 'hidden' || st === 'discontinued') return false;
+    return true;
+  }
+  // lifetime
+  try{
+    const ctx = purchaseCheckout();
+    if(ctx && ctx.saleOk === false) return false;
+  }catch(_){ /* ignore */ }
+  return true;
+}
+
+/**
+ * Bank product eligibility — FE/BE identical allowMode semantics.
+ * - disabled → none
+ * - all_selling → grant-supported sellable products (new catalog SKUs auto-eligible)
+ * - selected → allowedProductIds only (empty = none)
+ * Legacy configs without allowMode behave as selected.
  */
 function bankTransferEnabledForSelectedProduct(){
   if(!bankTransferFeatureReady()) return false;
-  const cfg = bankTransferPublicConfig;
-  const pid = String(selectedPurchaseId || '').toUpperCase();
-  const allowed = Array.isArray(cfg.allowedProductIds)
-    ? cfg.allowedProductIds.map((x) => String(x).toUpperCase()).filter(Boolean)
-    : [];
-  if(!allowed.length) return false;
-  if(!pid || !allowed.includes(pid)) return false;
-  if(/^CREDIT_|^MIRELO_CREDIT_/.test(pid) && cfg.allowCreditProducts !== true) return false;
-  return true;
+  const cfg = bankTransferPublicConfig || {};
+  const mode = String(cfg.allowMode || 'selected').toLowerCase();
+  if(mode === 'disabled') return false;
+  const kind = bankTransferGrantKindForSelectedProduct();
+  if(!kind) return false;
+  if(kind === 'credit' && cfg.allowCreditProducts !== true) return false;
+  if(!bankTransferSelectedProductSellable()) return false;
+  if(mode === 'all_selling') return true;
+  if(mode === 'selected'){
+    const pid = String(selectedPurchaseId || '').toUpperCase();
+    const allowed = Array.isArray(cfg.allowedProductIds)
+      ? cfg.allowedProductIds.map((x) => String(x).toUpperCase()).filter(Boolean)
+      : [];
+    if(!allowed.length || !pid || !allowed.includes(pid)) return false;
+    return true;
+  }
+  return false;
 }
 
 /** Can show/submit bank purchase apply UI (login required; submit re-checks server). */
 function bankTransferCanApplyNow(){
+  // Lifetime locks pass/lifetime purchase only — credits (incl. bank) stay available.
+  const lifetimeBlocksPass = purchaseActionsLocked() && !isPointCheckout();
   return (
     isPurchasePage
     && isKoreanCheckout()
     && !!currentUser
-    && !purchaseActionsLocked()
-    && !isPointCheckout()
+    && !lifetimeBlocksPass
     && bankTransferEnabledForSelectedProduct()
   );
 }
 
 function bankTransferProductSummary(){
-  const ctx = purchaseCheckout();
+  if(isPointCheckout()){
+    const creditPack = selectedPointPack();
+    const list = Number(creditPack?.listPriceKrw || creditPack?.basePrice || creditPack?.krw || 0);
+    const sale = Number(creditPack?.effectivePrice != null ? creditPack.effectivePrice : creditPack?.krw || 0);
+    const discountPct = Number(creditPack?.discountPercent || 0);
+    const discounted = discountPct > 0 && sale < list;
+    const productName = creditPack
+      ? (creditOrderName(creditPack, 'ko') || creditPack.nameKo || creditPack.name || creditPack.productId || selectedPurchaseId || '')
+      : (selectedPurchaseId || '');
+    return {
+      productName,
+      amountText: formatKrw(sale),
+      listText: formatKrw(list),
+      discountPct,
+      discounted
+    };
+  }
   const pass = isPassCheckout() ? selectedPassPack() : null;
   if(pass){
     const list = Number(pass.listPriceKrw || pass.krw || 0);
@@ -2880,6 +2961,7 @@ function bankTransferProductSummary(){
       discounted
     };
   }
+  const ctx = purchaseCheckout();
   const productName = ctx.name || selectedPurchaseId || '';
   const amountText = ctx.displaySale || purchaseDisplayPrice();
   const listText = ctx.displayList || '';
@@ -2898,8 +2980,10 @@ function showPurchaseBankTransferView(){
   }
   const cfg = bankTransferPublicConfig || {};
   const { productName, amountText, listText, discountPct, discounted } = bankTransferProductSummary();
+  const grantKind = bankTransferGrantKindForSelectedProduct();
+  const grantNoun = grantKind === 'credit' ? '크레딧' : '이용권';
   const userCopy = String(cfg.userCopyKo || '').trim()
-    || '안내된 금액을 정확히 입금해 주세요. 입금 확인 후 관리자가 이용권을 지급합니다. 신청만으로 즉시 지급되지 않습니다.';
+    || `안내된 금액을 정확히 입금해 주세요. 입금 확인 후 관리자가 ${grantNoun}을 지급합니다. 신청만으로 즉시 지급되지 않습니다.`;
   const amountLabel = discounted ? '입금 금액(할인)' : '입금 금액';
   const discountRow = discounted
     ? `<div><span>정가</span><strong>${esc(listText)}</strong></div>
@@ -2918,11 +3002,12 @@ function showPurchaseBankTransferView(){
         <button type="button" class="ghost mini-btn" data-purchase-modal="bank-copy" id="bankTransferCopyBtn">복사</button>
       </div>
       <div><span>예금주</span><strong id="bankTransferAccountHolder">${esc(cfg.accountHolder || '-')}</strong></div>
+      <div><span>결제수단</span><strong>계좌이체</strong></div>
     </div>
     <div id="bankTransferForm" class="purchase-bank-form">
       <label>입금자명 <input id="bankTransferDepositor" type="text" maxlength="80" autocomplete="name"></label>
       <label>입금 일시 <input id="bankTransferDepositAt" type="datetime-local"></label>
-      <p class="muted small">금액을 정확히 입금한 뒤 요청해 주세요. 관리자 확인 후 이용권이 지급됩니다.</p>
+      <p class="muted small">금액을 정확히 입금한 뒤 요청해 주세요. 관리자 입금 확인 후 ${esc(grantNoun)}이 지급됩니다.</p>
       <p id="bankTransferFormMsg" class="form-msg" aria-live="polite"></p>
     </div>
     <div class="purchase-modal-actions purchase-modal-bank-actions">
@@ -2997,8 +3082,9 @@ function bindBankTransferPurchaseUi(){
           accountNumber: '0000-00-0000000',
           accountHolder: 'QA',
           userCopyKo: 'QA 계좌이체 안내',
-          allowedProductIds: ['PASS_30D', 'PASS_90D', 'LIFETIME'],
-          allowCreditProducts: false,
+          allowMode: 'all_selling',
+          allowedProductIds: [],
+          allowCreditProducts: true,
           ...patch
         };
         bankTransferConfigLoaded = true;
@@ -3024,8 +3110,9 @@ function renderBankTransferSuccess(result){
   const ticketHref = ticketId
     ? `./my-tickets.html?open=${encodeURIComponent(ticketId)}`
     : './my-tickets.html';
+  const successGrantNoun = bankTransferGrantKindForSelectedProduct() === 'credit' ? '크레딧' : '이용권';
   body.innerHTML = `<h3 id="purchaseModalTitle">계좌이체 신청 접수</h3>
-    <p class="purchase-modal-lead">입금 확인 요청이 접수되었습니다. 관리자 확인 후 이용권이 지급됩니다. 신청만으로 즉시 지급되지 않습니다.</p>
+    <p class="purchase-modal-lead">입금 확인 요청이 접수되었습니다. 관리자 확인 후 ${esc(successGrantNoun)}이 지급됩니다. 신청만으로 즉시 지급되지 않습니다.</p>
     ${requestId ? `<p class="purchase-modal-lead">신청 ID: <strong>${esc(requestId)}</strong></p>` : ''}
     <div class="purchase-modal-actions">
       <a class="secondary" href="${esc(ticketHref)}">1:1 문의 확인</a>
@@ -16022,6 +16109,7 @@ try { window.__midiaiCallFunctionJson = callFunctionJson; } catch (_) {}
 try {
   window.__midiaiGetPricingCache = getPricingCache;
   window.__midiaiPassProducts = typeof getPassProducts === 'function' ? getPassProducts() : null;
+  window.__midiaiCreditProducts = typeof getCreditProducts === 'function' ? getCreditProducts() : null;
 } catch (_) {}
 async function callFunctionJsonFallback(names, payload){
   let lastErr = null;

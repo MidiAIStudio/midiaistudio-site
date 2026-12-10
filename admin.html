@@ -40,7 +40,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./assets/css/style.css?v=support-bank-v2">
+  <link rel="stylesheet" href="./assets/css/style.css?v=catalog-bank-1">
   <link rel="stylesheet" href="./assets/css/admin-push.css?v=settlement-1">
   <link rel="stylesheet" href="assets/css/theme-light.css?v=hub-md-list-2">
   <script defer src="./assets/js/analytics.js"></script>
@@ -969,8 +969,18 @@
                     <span>예금주</span>
                     <input id="adminBankHolder" type="text" value="MidiAIStudio">
                   </label>
-                  <div class="admin-settlement-row admin-bank-allowlist">
-                    <span>허용 상품 (빈 목록 = 구매 불가)</span>
+                  <fieldset class="admin-settlement-row admin-bank-allow-mode">
+                    <legend>상품 허용 정책</legend>
+                    <label class="admin-bank-mode-option"><input type="radio" name="adminBankAllowMode" value="all_selling"> 판매중 전체 <span class="muted small">(신규 지급가능 상품 자동 포함)</span></label>
+                    <label class="admin-bank-mode-option"><input type="radio" name="adminBankAllowMode" value="selected" checked> 선택만 <span class="muted small">(아래에서 체크한 상품만)</span></label>
+                    <label class="admin-bank-mode-option"><input type="radio" name="adminBankAllowMode" value="disabled"> 상품 비활성 <span class="muted small">(계좌이체 버튼 없음)</span></label>
+                  </fieldset>
+                  <label class="admin-settlement-row" for="adminBankAllowCredits">
+                    <span>크레딧 상품 계좌이체 허용</span>
+                    <input type="checkbox" id="adminBankAllowCredits">
+                  </label>
+                  <div class="admin-settlement-row admin-bank-allowlist" id="adminBankAllowlistWrap">
+                    <span>선택 허용 상품 (빈 목록 = 구매 불가 · 라이브 카탈로그)</span>
                     <div id="adminBankAllowedList" class="admin-bank-product-list"><p class="muted small">카탈로그 불러오는 중…</p></div>
                     <div class="admin-bank-allow-actions">
                       <button type="button" class="secondary mini-btn" id="adminBankAllowAll">전체 선택</button>
@@ -1145,14 +1155,14 @@
     <div class="footer-copy">© <span id="year"></span> MidiAI Studio</div>
   </footer>
   <script>window.MIDIAI_BASE_PATH='./';</script>
-  <script src="./assets/js/admin-nav.js?v=bank-transfer-1"></script>
+  <script src="./assets/js/admin-nav.js?v=catalog-bank-1"></script>
   <script type="module" src="./assets/js/config.js?v=admin-access-1"></script>
-  <script type="module" src="./assets/js/app.js?v=support-bank-v2"></script>
+  <script type="module" src="./assets/js/app.js?v=catalog-bank-1"></script>
   <script type="module" src="./assets/js/pricing-admin.js?v=purchase-license-orchestra-1"></script>
-  <script type="module" src="./assets/js/admin-console.js?v=support-bank-v2"></script>
+  <script type="module" src="./assets/js/admin-console.js?v=catalog-bank-1"></script>
   <script type="module" src="./assets/js/admin-welcome-benefit.js?v=welcome-ui-5"></script>
   <script type="module" src="./assets/js/admin-push.js?v=push-1"></script>
   <script type="module" src="./assets/js/admin-settlement.js?v=settlement-1"></script>
-  <script type="module" src="./assets/js/admin-bank-transfer.js?v=support-bank-v2"></script>
+  <script type="module" src="./assets/js/admin-bank-transfer.js?v=catalog-bank-1"></script>
 </body>
 </html>

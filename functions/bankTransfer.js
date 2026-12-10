@@ -9,6 +9,7 @@ const catalogEngine = require('./catalogEngine');
 const passEntitlement = require('./passEntitlement');
 const userNotify = require('./userNotify');
 const adminPush = require('./adminPush');
+const creditPurchase = require('./creditPurchase');
 
 const SETTINGS_COL = 'bankTransferSettings';
 const SETTINGS_DOC = 'default';
@@ -23,15 +24,21 @@ const STATUS = {
   GRANT_FAILED: 'grant_failed'
 };
 
+/** Product selection policy for bank. Eligibility never hardcodes current SKU ids. */
+const ALLOW_MODES = Object.freeze(['all_selling', 'selected', 'disabled']);
+
 const DEFAULT_SETTINGS = {
   enabled: false,
   bankName: '카카오뱅크',
   accountNumber: '3333-37-8700109',
   accountHolder: 'MidiAIStudio',
   userCopyKo:
-    '공식 계좌이체로 구매할 수 있습니다. 안내된 금액을 정확히 입금해 주세요. 입금자명은 신청서와 같아야 하며, 같은 건을 중복 신청하지 마세요. 입금 확인·이용권 지급이 완료되면 알림으로 안내됩니다. 입금 정보가 일치하지 않으면 1:1 문의가 필요할 수 있습니다.',
-  allowedProductIds: ['PASS_7D', 'PASS_30D', 'PASS_90D', 'LIFETIME'],
-  allowCreditProducts: false
+    '공식 계좌이체로 구매할 수 있습니다. 안내된 금액을 정확히 입금해 주세요. 입금자명은 신청서와 같아야 하며, 같은 건을 중복 신청하지 마세요. 입금 확인·지급이 완료되면 알림으로 안내됩니다. 입금 정보가 일치하지 않으면 1:1 문의가 필요할 수 있습니다.',
+  // New installs default to catalog-driven all-selling (credits included).
+  // Existing Firestore docs without allowMode stay in selected-mode compat (not rewritten).
+  allowMode: 'all_selling',
+  allowedProductIds: [],
+  allowCreditProducts: true
 };
 
 function httpError(status, message, code) {
@@ -45,14 +52,38 @@ function normalizeProductId(raw) {
   return catalogEngine.normalizeProductId(raw || '');
 }
 
+/**
+ * Resolve allowMode with safe compat:
+ * - Explicit allowMode wins
+ * - Legacy docs (allowedProductIds / allowCreditProducts only) → selected (do not rewrite to all_selling)
+ */
+function resolveAllowMode(data) {
+  const raw = String((data && data.allowMode) || '').trim().toLowerCase();
+  if (ALLOW_MODES.includes(raw)) return raw;
+  return 'selected';
+}
+
 function normalizeSettings(raw) {
   const data = raw && typeof raw === 'object' ? raw : {};
-  // Explicit empty allowlist = none allowed (safe). Missing field → defaults.
+  const fromDefaultTemplate = data === DEFAULT_SETTINGS;
+  // Explicit empty allowlist = none allowed in selected mode (safe).
   let allowed;
   if (Array.isArray(data.allowedProductIds)) {
     allowed = [...new Set(data.allowedProductIds.map(normalizeProductId).filter(Boolean))];
   } else {
-    allowed = DEFAULT_SETTINGS.allowedProductIds.slice();
+    allowed = [];
+  }
+  const allowMode = fromDefaultTemplate
+    ? DEFAULT_SETTINGS.allowMode
+    : resolveAllowMode(data);
+  // Credits: respect stored flag. Missing flag → true for all_selling / defaults, else false (legacy).
+  let allowCreditProducts;
+  if (Object.prototype.hasOwnProperty.call(data, 'allowCreditProducts')) {
+    allowCreditProducts = data.allowCreditProducts === true;
+  } else if (allowMode === 'all_selling' || fromDefaultTemplate) {
+    allowCreditProducts = true;
+  } else {
+    allowCreditProducts = false;
   }
   return {
     enabled: data.enabled === true,
@@ -60,8 +91,9 @@ function normalizeSettings(raw) {
     accountNumber: String(data.accountNumber || DEFAULT_SETTINGS.accountNumber).trim() || DEFAULT_SETTINGS.accountNumber,
     accountHolder: String(data.accountHolder || DEFAULT_SETTINGS.accountHolder).trim() || DEFAULT_SETTINGS.accountHolder,
     userCopyKo: String(data.userCopyKo || DEFAULT_SETTINGS.userCopyKo).trim() || DEFAULT_SETTINGS.userCopyKo,
+    allowMode,
     allowedProductIds: allowed,
-    allowCreditProducts: data.allowCreditProducts === true,
+    allowCreditProducts,
     updatedAt: data.updatedAt || null,
     updatedBy: String(data.updatedBy || '').trim()
   };
@@ -74,6 +106,7 @@ function publicSettings(settings) {
     accountNumber: settings.accountNumber,
     accountHolder: settings.accountHolder,
     userCopyKo: settings.userCopyKo,
+    allowMode: settings.allowMode || 'selected',
     allowedProductIds: settings.allowedProductIds.slice(),
     allowCreditProducts: settings.allowCreditProducts === true
   };
@@ -98,11 +131,18 @@ async function assertAdminUid(db, uid) {
 async function saveSettings(db, body, uid) {
   await assertAdminUid(db, uid);
   const prev = (await loadSettings(db)).settings;
+  const bodyMode = body && body.allowMode != null ? resolveAllowMode(body) : prev.allowMode;
   const next = normalizeSettings({
     ...prev,
     ...body,
+    allowMode: bodyMode,
     enabled: body && body.enabled === true,
-    allowCreditProducts: body && body.allowCreditProducts === true
+    allowCreditProducts: body && Object.prototype.hasOwnProperty.call(body, 'allowCreditProducts')
+      ? body.allowCreditProducts === true
+      : prev.allowCreditProducts === true,
+    allowedProductIds: Array.isArray(body && body.allowedProductIds)
+      ? body.allowedProductIds
+      : prev.allowedProductIds
   });
   if (!next.bankName || !next.accountNumber || !next.accountHolder) {
     throw httpError(400, '은행·계좌·예금주 정보가 필요합니다.', 'SETTINGS_INCOMPLETE');
@@ -113,6 +153,7 @@ async function saveSettings(db, body, uid) {
     accountNumber: next.accountNumber,
     accountHolder: next.accountHolder,
     userCopyKo: next.userCopyKo,
+    allowMode: next.allowMode,
     allowedProductIds: next.allowedProductIds,
     allowCreditProducts: next.allowCreditProducts,
     updatedAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -126,6 +167,7 @@ async function saveSettings(db, body, uid) {
       bankName: prev.bankName,
       accountNumber: prev.accountNumber,
       accountHolder: prev.accountHolder,
+      allowMode: prev.allowMode,
       allowedProductIds: prev.allowedProductIds,
       allowCreditProducts: prev.allowCreditProducts
     },
@@ -134,6 +176,7 @@ async function saveSettings(db, body, uid) {
       bankName: next.bankName,
       accountNumber: next.accountNumber,
       accountHolder: next.accountHolder,
+      allowMode: next.allowMode,
       allowedProductIds: next.allowedProductIds,
       allowCreditProducts: next.allowCreditProducts
     },
@@ -149,26 +192,149 @@ function productPriceKrw(product) {
   return null;
 }
 
+/**
+ * Grant routing by catalog type/metadata (not SKU id lists).
+ * Returns 'pass' | 'lifetime' | 'credit' | null (unsupported).
+ */
+function resolveGrantKind(productOrId, maybeProduct) {
+  const product = maybeProduct || (productOrId && typeof productOrId === 'object' ? productOrId : null);
+  const pid = normalizeProductId(
+    (product && (product.productCanonicalId || product.productId || product.productDocId)) || productOrId
+  );
+  const type = String(
+    (product && (product.productType || product.type || product.entitlement)) || ''
+  ).toLowerCase();
+  if (type === 'mirelo_credit_pack' || type === 'mirelo_credits' || catalogEngine.isMireloCreditProductId(pid)) {
+    return null;
+  }
+  if (type === 'credit_pack' || type === 'credits' || type === 'credit') return 'credit';
+  if (type === 'full_pass' || type === 'pass' || type === 'period') return 'pass';
+  if (type === 'lifetime') return 'lifetime';
+  // Pattern/type helpers from catalogEngine (not selling-SKU allowlists).
+  if (catalogEngine.isCreditProductId(pid)) return 'credit';
+  if (catalogEngine.isPassProductId(pid)) return 'pass';
+  if (pid === 'LIFETIME') return 'lifetime';
+  return null;
+}
+
+function isSellableCatalogStatus(status) {
+  const s = String(status || 'active').trim().toLowerCase();
+  return s === 'active' || s === 'on_sale' || s === 'selling';
+}
+
+/**
+ * Policy check after catalog load. FE/BE identical semantics.
+ * - disabled → none
+ * - all_selling → any grant-supported sellable KO product (future SKUs auto-eligible)
+ * - selected → must be in allowedProductIds (empty = none)
+ */
+function assertProductAllowedBySettings(settings, charged) {
+  const mode = String((settings && settings.allowMode) || 'selected');
+  if (mode === 'disabled') {
+    throw httpError(403, '계좌이체 상품 선택이 비활성화되어 있습니다.', 'BANK_PRODUCTS_DISABLED');
+  }
+  const pid = normalizeProductId(charged && charged.productId);
+  const grantKind = charged && charged.grantKind ? charged.grantKind : resolveGrantKind(charged || pid);
+  if (!grantKind) {
+    throw httpError(400, '이 상품 유형은 계좌이체 지급을 지원하지 않습니다.', 'GRANT_TYPE_UNSUPPORTED');
+  }
+  if (grantKind === 'credit' && settings.allowCreditProducts !== true) {
+    throw httpError(403, '크레딧 상품은 계좌이체로 구매할 수 없습니다.', 'CREDIT_BANK_DISABLED');
+  }
+  if (mode === 'all_selling') return grantKind;
+  const allowed = Array.isArray(settings.allowedProductIds) ? settings.allowedProductIds : [];
+  if (!allowed.length || !allowed.includes(pid)) {
+    throw httpError(403, '이 상품은 계좌이체로 구매할 수 없습니다.', 'PRODUCT_NOT_ALLOWED');
+  }
+  return grantKind;
+}
+
+/** @deprecated Use resolveGrantKind — kept for tests/compat name. */
+function isBankEligibleProductId(pid) {
+  return resolveGrantKind(pid) != null;
+}
+
 async function loadKrProduct(db, productId, loadRegionCharge) {
   const pid = normalizeProductId(productId);
   if (!pid) throw httpError(400, '상품을 선택해 주세요.', 'PRODUCT_REQUIRED');
-  if (!catalogEngine.isLicenseProductId(pid)) {
-    throw httpError(400, '계좌이체는 이용권·라이선스 상품만 신청할 수 있습니다.', 'PRODUCT_NOT_ALLOWED');
+  if (catalogEngine.isMireloCreditProductId(pid)) {
+    throw httpError(400, 'Mirelo 전용 크레딧 상품은 판매 종료되었습니다.', 'PRODUCT_NOT_ALLOWED');
   }
   const product = await loadRegionCharge('KR', catalogEngine.firestoreDocId(pid));
   const canonicalPid = normalizeProductId(product.productCanonicalId || product.productId || pid);
+  if (!isSellableCatalogStatus(product.status)) {
+    throw httpError(403, '현재 판매 중이 아닌 상품입니다.', 'SALE_DISABLED');
+  }
   const amount = productPriceKrw(product);
   if (!amount) throw httpError(400, '상품 가격을 확인할 수 없습니다.', 'PRICE_UNAVAILABLE');
+  const grantKind = resolveGrantKind(product);
+  if (!grantKind) {
+    throw httpError(400, '이 상품 유형은 계좌이체 지급을 지원하지 않습니다.', 'GRANT_TYPE_UNSUPPORTED');
+  }
+  const creditAmount = grantKind === 'credit' ? Math.round(Number(product.creditAmount || 0)) : 0;
+  if (grantKind === 'credit' && !(creditAmount > 0)) {
+    throw httpError(400, 'Credit 지급량을 확인할 수 없습니다.', 'CREDIT_AMOUNT_INVALID');
+  }
+  let durationDays = 0;
+  if (grantKind === 'pass') {
+    durationDays = Number(product.durationDays || 0) || 0;
+    if (!durationDays) {
+      throw httpError(400, '기간권 일수를 확인할 수 없습니다.', 'DURATION_MISSING');
+    }
+  }
+  const productType =
+    grantKind === 'credit' ? 'credit_pack' : grantKind === 'pass' ? 'full_pass' : 'lifetime';
   return {
     productId: canonicalPid,
     productDocId: product.productDocId || catalogEngine.firestoreDocId(canonicalPid),
-    productName: product.productName || canonicalPid,
+    productName: product.productName || product.orderName || canonicalPid,
     amount,
     currency: String(product.currency || 'KRW').toUpperCase() || 'KRW',
-    plan: product.plan || (catalogEngine.isPassProductId(canonicalPid) ? 'period' : 'lifetime'),
-    durationDays: Number(product.durationDays || 0) || 0,
+    plan: grantKind === 'credit' ? 'credits' : grantKind === 'pass' ? 'period' : 'lifetime',
+    durationDays,
+    creditAmount,
+    productType,
+    grantKind,
+    listPriceKrw: Number(product.listPriceKrw || product.listPrice || 0) || 0,
+    discountPercent: Number(product.discountPercent || 0) || 0,
+    pricingVersion: Number(product.pricingVersion || 1) || 1,
+    status: product.status || 'active',
     product
   };
+}
+
+/** Live catalog rows for admin bank UI (grant-supported types only). */
+async function listCatalogProductsForBank(db) {
+  const snap = await db.collection('products').limit(300).get();
+  const rows = [];
+  snap.docs.forEach((doc) => {
+    const hydrated = catalogEngine.hydrateProduct(doc.id, doc.data() || {});
+    const grantKind = resolveGrantKind(hydrated);
+    if (!grantKind) return;
+    const status = String(hydrated.status || 'active');
+    const sellable = isSellableCatalogStatus(status);
+    rows.push({
+      productId: hydrated.productId,
+      name: hydrated.orderNameKo || hydrated.nameKo || hydrated.productName || hydrated.productId,
+      type: hydrated.type || productTypeFromGrantKind(grantKind),
+      grantKind,
+      status,
+      sellable,
+      discontinued: !sellable,
+      price: Number(hydrated.listPriceKrw || 0) || null,
+      creditAmount: Number(hydrated.creditAmount || 0) || 0,
+      durationDays: Number(hydrated.durationDays || 0) || 0
+    });
+  });
+  rows.sort((a, b) => String(a.productId).localeCompare(String(b.productId)));
+  return rows;
+}
+
+function productTypeFromGrantKind(kind) {
+  if (kind === 'credit') return 'credit_pack';
+  if (kind === 'pass') return 'full_pass';
+  if (kind === 'lifetime') return 'lifetime';
+  return '';
 }
 
 function isActiveLifetimeLicense(data) {
@@ -210,9 +376,10 @@ async function createBankTransferRequest(db, user, body, { loadRegionCharge }) {
   }
 
   const charged = await loadKrProduct(db, body && body.productId, loadRegionCharge);
-  if (!settings.allowedProductIds.includes(charged.productId)) {
-    throw httpError(403, '이 상품은 계좌이체로 구매할 수 없습니다.', 'PRODUCT_NOT_ALLOWED');
+  if (charged.grantKind === 'credit' && creditPurchase.creditSalesKillSwitchOn()) {
+    throw httpError(403, 'Credit 판매가 긴급 중단되었습니다.', 'CREDIT_SALES_KILLED');
   }
+  assertProductAllowedBySettings(settings, charged);
 
   // Dedup by clientRequestId (single-doc lookup — no composite index)
   if (clientRequestId) {
@@ -272,6 +439,22 @@ async function createBankTransferRequest(db, user, body, { loadRegionCharge }) {
   ].join('\n');
 
   const batch = db.batch();
+  const grantKind = charged.grantKind;
+  const isCredit = grantKind === 'credit';
+  const grantSnapshot = {
+    kind: grantKind,
+    productId: charged.productId,
+    productName: charged.productName,
+    productType: charged.productType,
+    amount: charged.amount,
+    currency: charged.currency,
+    listPriceKrw: charged.listPriceKrw || 0,
+    discountPercent: charged.discountPercent || 0,
+    durationDays: charged.durationDays || 0,
+    creditAmount: isCredit ? charged.creditAmount : 0,
+    pricingVersion: charged.pricingVersion || 1,
+    allowMode: settings.allowMode
+  };
   batch.set(orderRef, {
     uid: user.uid,
     email: user.email || '',
@@ -286,26 +469,42 @@ async function createBankTransferRequest(db, user, body, { loadRegionCharge }) {
     currency: charged.currency,
     plan: charged.plan,
     durationDays: charged.durationDays,
+    creditAmount: isCredit ? charged.creditAmount : 0,
+    productType: charged.productType,
+    grantKind,
     status: STATUS.DEPOSIT_PENDING,
     verificationStatus: 'awaiting_deposit',
     licenseIssued: false,
+    creditsGranted: false,
     bankTransfer: {
       ...accountSnapshot,
       depositorName,
       depositAt: depositAtRaw,
       userCopySnapshot: settings.userCopyKo,
-      allowedProductIdsSnapshot: settings.allowedProductIds.slice()
+      allowModeSnapshot: settings.allowMode,
+      allowedProductIdsSnapshot: settings.allowedProductIds.slice(),
+      allowCreditProductsSnapshot: settings.allowCreditProducts === true
     },
     accountSnapshot,
     depositorName,
     depositAt: depositAtRaw,
     amountSnapshot: charged.amount,
     currencySnapshot: charged.currency,
+    creditAmountSnapshot: isCredit ? charged.creditAmount : 0,
+    durationDaysSnapshot: charged.durationDays || 0,
+    grantSnapshot,
     productSnapshot: {
       productId: charged.productId,
       productName: charged.productName,
       amount: charged.amount,
-      currency: charged.currency
+      currency: charged.currency,
+      creditAmount: isCredit ? charged.creditAmount : 0,
+      durationDays: charged.durationDays || 0,
+      productType: charged.productType,
+      grantKind,
+      listPriceKrw: charged.listPriceKrw || 0,
+      discountPercent: charged.discountPercent || 0,
+      pricingVersion: charged.pricingVersion || 1
     },
     clientRequestId: clientRequestId || null,
     supportTicketId: ticketRef.id,
@@ -338,6 +537,10 @@ async function createBankTransferRequest(db, user, body, { loadRegionCharge }) {
       productName: charged.productName,
       amount: charged.amount,
       currency: charged.currency,
+      creditAmount: isCredit ? charged.creditAmount : 0,
+      durationDays: charged.durationDays || 0,
+      productType: charged.productType,
+      grantKind,
       depositorName,
       depositAt: depositAtRaw,
       submittedAt: Date.now(),
@@ -399,12 +602,184 @@ async function createBankTransferRequest(db, user, body, { loadRegionCharge }) {
   };
 }
 
-async function grantFromBankOrder(db, orderId, orderData, adminUid, { reprocess = false } = {}) {
+async function grantCreditFromBankOrder(db, orderId, orderData, adminUid, { reprocess = false } = {}) {
   const orderRef = db.collection('orders').doc(orderId);
   const uid = String(orderData.uid || '');
   if (!uid) throw httpError(400, '주문에 사용자 정보가 없습니다.', 'ORDER_NO_UID');
 
   const productId = normalizeProductId(orderData.productId);
+  const amount = Number(orderData.amountSnapshot || orderData.amount);
+  const currency = String(orderData.currencySnapshot || orderData.currency || 'KRW').toUpperCase();
+  const creditAmount = Math.round(
+    Number(
+      orderData.creditAmountSnapshot != null
+        ? orderData.creditAmountSnapshot
+        : orderData.creditAmount != null
+          ? orderData.creditAmount
+          : (orderData.productSnapshot && orderData.productSnapshot.creditAmount) || 0
+    )
+  );
+  if (!productId || !Number.isFinite(amount) || amount <= 0 || !(creditAmount > 0)) {
+    throw httpError(400, '스냅샷된 상품/금액/크레딧 정보가 올바르지 않습니다.', 'SNAPSHOT_INVALID');
+  }
+
+  const existing = (await orderRef.get()).data() || {};
+  if (
+    (existing.status === STATUS.COMPLETED && (existing.creditsGranted === true || existing.licenseIssued === true)) ||
+    (existing.creditsGranted === true && !reprocess)
+  ) {
+    return { ok: true, issued: false, alreadyGranted: true, orderId, status: STATUS.COMPLETED, kind: 'credit' };
+  }
+
+  let granted;
+  try {
+    granted = await creditPurchase.grantPaidCredits(db, admin, catalogEngine, {
+      uid,
+      paymentId: orderId,
+      productId,
+      creditAmount,
+      amount,
+      currency,
+      quoteId: '',
+      email: orderData.email || '',
+      orderName: orderData.productName || `Credit ${creditAmount}`,
+      paymentMethod: 'bank_transfer',
+      provider: 'bank_transfer',
+      walletPool: 'general'
+    });
+  } catch (err) {
+    const grantError = {
+      message: err.message || 'grant failed',
+      code: err.code || 'GRANT_FAILED'
+    };
+    await orderRef.set(
+      {
+        status: STATUS.GRANT_FAILED,
+        creditsGranted: false,
+        licenseIssued: false,
+        grantError,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp()
+      },
+      { merge: true }
+    );
+    try {
+      await userNotify.writeUserNotification(
+        db,
+        admin.firestore.FieldValue,
+        uid,
+        `bank_transfer_grant_failed_${orderId}`,
+        {
+          type: 'bank_transfer_grant_failed',
+          sourceType: 'bank_transfer',
+          sourceId: orderId,
+          category: 'payment',
+          postTitle: '계좌이체 지급 실패',
+          preview: '입금은 확인되었으나 크레딧 지급에 문제가 있어 확인 중입니다.'.slice(0, 160),
+          targetUrl: '/account.html#orders'
+        }
+      );
+    } catch (_) { /* ignore */ }
+    throw Object.assign(err, { status: err.status || 500, code: err.code || 'GRANT_FAILED' });
+  }
+
+  const issued = !granted.alreadyCompleted;
+  const now = admin.firestore.FieldValue.serverTimestamp();
+  await orderRef.set(
+    {
+      status: STATUS.COMPLETED,
+      verificationStatus: 'verified',
+      creditsGranted: true,
+      licenseIssued: false,
+      grantedAt: now,
+      issuedAt: now,
+      completedAt: now,
+      updatedAt: now,
+      grantAdminUid: String(adminUid || ''),
+      grantKind: 'credit',
+      creditAmount,
+      grantError: admin.firestore.FieldValue.delete(),
+      paymentMethod: 'bank_transfer',
+      provider: 'bank_transfer'
+    },
+    { merge: true }
+  );
+
+  if (issued) {
+    try {
+      if (typeof userNotify.notifyCreditGranted === 'function') {
+        await userNotify.notifyCreditGranted(db, admin.firestore.FieldValue, {
+          uid,
+          paymentId: orderId,
+          productId,
+          creditAmount,
+          amount,
+          currency
+        });
+      } else {
+        await userNotify.notifyPaymentComplete(db, admin.firestore.FieldValue, {
+          uid,
+          paymentId: orderId,
+          productId,
+          productName: orderData.productName || `${creditAmount} Credits`,
+          amount,
+          currency,
+          plan: 'credits'
+        });
+      }
+    } catch (err) {
+      console.warn('bankTransfer credit grant notify', err && err.message);
+    }
+  }
+
+  if (orderData.supportTicketId) {
+    try {
+      await db
+        .collection('supportTickets')
+        .doc(orderData.supportTicketId)
+        .set(
+          {
+            bankTransferFields: {
+              ...(orderData.bankTransferFields || {}),
+              status: STATUS.COMPLETED,
+              requestId: orderId,
+              creditAmount
+            },
+            updatedAt: admin.firestore.FieldValue.serverTimestamp()
+          },
+          { merge: true }
+        );
+    } catch (_) { /* ignore */ }
+  }
+
+  return {
+    ok: true,
+    issued,
+    alreadyGranted: !issued,
+    orderId,
+    status: STATUS.COMPLETED,
+    kind: 'credit',
+    creditAmount
+  };
+}
+
+async function grantFromBankOrder(db, orderId, orderData, adminUid, { reprocess = false } = {}) {
+  const productId = normalizeProductId(orderData.productId);
+  const grantKind =
+    (orderData.grantSnapshot && orderData.grantSnapshot.kind) ||
+    orderData.grantKind ||
+    resolveGrantKind(orderData.productSnapshot || orderData) ||
+    resolveGrantKind(productId);
+  if (!grantKind) {
+    throw httpError(400, '이 상품 유형은 계좌이체 지급을 지원하지 않습니다.', 'GRANT_TYPE_UNSUPPORTED');
+  }
+  if (grantKind === 'credit') {
+    return grantCreditFromBankOrder(db, orderId, orderData, adminUid, { reprocess });
+  }
+
+  const orderRef = db.collection('orders').doc(orderId);
+  const uid = String(orderData.uid || '');
+  if (!uid) throw httpError(400, '주문에 사용자 정보가 없습니다.', 'ORDER_NO_UID');
+
   const amount = Number(orderData.amountSnapshot || orderData.amount);
   const currency = String(orderData.currencySnapshot || orderData.currency || 'KRW').toUpperCase();
   if (!productId || !Number.isFinite(amount) || amount <= 0) {
@@ -469,7 +844,13 @@ async function grantFromBankOrder(db, orderId, orderData, adminUid, { reprocess 
       let durationDays = 0;
       if (isPass) {
         durationDays =
-          Number(orderData.durationDays || 0) ||
+          Number(
+            (orderData.grantSnapshot && orderData.grantSnapshot.durationDays) ||
+              orderData.durationDaysSnapshot ||
+              orderData.durationDays ||
+              (orderData.productSnapshot && orderData.productSnapshot.durationDays) ||
+              0
+          ) ||
           passEntitlement.passDurationDays(productId, 0) ||
           0;
         if (!durationDays) {
@@ -521,11 +902,13 @@ async function grantFromBankOrder(db, orderId, orderData, adminUid, { reprocess 
           status: STATUS.COMPLETED,
           verificationStatus: 'verified',
           licenseIssued: true,
+          creditsGranted: false,
           grantedAt: now,
           issuedAt: now,
           completedAt: now,
           updatedAt: now,
           grantAdminUid: String(adminUid || ''),
+          grantKind: isPass ? 'pass' : 'lifetime',
           grantError: admin.firestore.FieldValue.delete(),
           paymentMethod: 'bank_transfer',
           provider: 'bank_transfer'
@@ -628,7 +1011,7 @@ async function grantFromBankOrder(db, orderId, orderData, adminUid, { reprocess 
     } catch (_) { /* ignore */ }
   }
 
-  return { ok: true, issued, alreadyGranted: !issued, orderId, status: STATUS.COMPLETED };
+  return { ok: true, issued, alreadyGranted: !issued, orderId, status: STATUS.COMPLETED, kind: catalogEngine.isPassProductId(productId) ? 'pass' : 'lifetime' };
 }
 
 async function adminAct(db, body, adminUid, { loadRegionCharge }) {
@@ -636,12 +1019,27 @@ async function adminAct(db, body, adminUid, { loadRegionCharge }) {
   const action = String((body && body.action) || '').toLowerCase();
   const orderId = String((body && (body.orderId || body.requestId)) || '').trim();
 
-  if (action === 'get_settings') {
+  if (action === 'get_settings' || action === 'list_catalog') {
     const loaded = await loadSettings(db);
-    return { settings: publicSettings(loaded.settings), settingsSource: loaded.settingsSource };
+    let catalogProducts = [];
+    try {
+      catalogProducts = await listCatalogProductsForBank(db);
+    } catch (err) {
+      console.warn('bankTransfer catalog list', err && err.message);
+    }
+    return {
+      settings: publicSettings(loaded.settings),
+      settingsSource: loaded.settingsSource,
+      catalogProducts
+    };
   }
   if (action === 'save_settings') {
-    return saveSettings(db, body, adminUid);
+    const out = await saveSettings(db, body, adminUid);
+    let catalogProducts = [];
+    try {
+      catalogProducts = await listCatalogProductsForBank(db);
+    } catch (_) { /* ignore */ }
+    return Object.assign({}, out, { catalogProducts });
   }
   if (action === 'list') {
     const statusFilter = String((body && body.status) || 'all').toLowerCase();
@@ -680,12 +1078,16 @@ async function adminAct(db, body, adminUid, { loadRegionCharge }) {
   const now = admin.firestore.FieldValue.serverTimestamp();
 
   if (action === 'confirm_deposit') {
-    if (order.status === STATUS.COMPLETED && order.licenseIssued === true) {
+    if (
+      order.status === STATUS.COMPLETED &&
+      (order.licenseIssued === true || order.creditsGranted === true)
+    ) {
       return { ok: true, alreadyCompleted: true, orderId, status: order.status };
     }
     if (order.status === STATUS.CANCELLED) {
       throw httpError(409, '취소된 신청은 입금 확인할 수 없습니다.', 'CANCELLED');
     }
+    const isCreditOrder = catalogEngine.isCreditProductId(normalizeProductId(order.productId));
     await orderRef.set(
       {
         status: STATUS.DEPOSIT_CONFIRMED,
@@ -709,7 +1111,10 @@ async function adminAct(db, body, adminUid, { loadRegionCharge }) {
           sourceId: orderId,
           category: 'payment',
           postTitle: '입금 확인 완료',
-          preview: '계좌이체 입금이 확인되었습니다. 이용권 지급을 진행합니다.'.slice(0, 160),
+          preview: (isCreditOrder
+            ? '계좌이체 입금이 확인되었습니다. 크레딧 지급을 진행합니다.'
+            : '계좌이체 입금이 확인되었습니다. 이용권 지급을 진행합니다.'
+          ).slice(0, 160),
           targetUrl: '/account.html#orders'
         }
       );
@@ -752,7 +1157,7 @@ async function adminAct(db, body, adminUid, { loadRegionCharge }) {
   }
 
   if (action === 'unverify' || action === 'mark_unverifiable') {
-    if (order.licenseIssued === true || order.status === STATUS.COMPLETED) {
+    if (order.licenseIssued === true || order.creditsGranted === true || order.status === STATUS.COMPLETED) {
       throw httpError(409, '이미 지급된 건은 미확인 처리할 수 없습니다.', 'ALREADY_GRANTED');
     }
     await orderRef.set(
@@ -789,7 +1194,7 @@ async function adminAct(db, body, adminUid, { loadRegionCharge }) {
   }
 
   if (action === 'cancel') {
-    if (order.licenseIssued === true || order.status === STATUS.COMPLETED) {
+    if (order.licenseIssued === true || order.creditsGranted === true || order.status === STATUS.COMPLETED) {
       throw httpError(409, '이미 지급된 건은 취소할 수 없습니다.', 'ALREADY_GRANTED');
     }
     await orderRef.set(
@@ -874,13 +1279,20 @@ module.exports = {
   SETTINGS_COL,
   SETTINGS_DOC,
   STATUS,
+  ALLOW_MODES,
   DEFAULT_SETTINGS,
   normalizeSettings,
+  resolveAllowMode,
   publicSettings,
   loadSettings,
   saveSettings,
   createBankTransferRequest,
   grantFromBankOrder,
+  grantCreditFromBankOrder,
+  assertProductAllowedBySettings,
+  resolveGrantKind,
+  isBankEligibleProductId,
+  listCatalogProductsForBank,
   adminAct,
   createHandlers
 };

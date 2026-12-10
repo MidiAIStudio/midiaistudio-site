@@ -1,5 +1,6 @@
 /**
  * Admin KO bank-transfer ops settings + request confirm/grant panel.
+ * Catalog list is live (passes + credits); allowMode drives eligibility.
  */
 
 function $(id) {
@@ -50,60 +51,84 @@ function formatKrw(n) {
   return `${Math.round(v).toLocaleString('ko-KR')}원`;
 }
 
-/** Prefer live pass/lifetime catalog from the purchase pricing cache when available. */
-function loadCatalogProducts() {
-  const fromWindow = Array.isArray(window.__midiaiPassProducts)
-    ? window.__midiaiPassProducts
-    : [];
-  const pricing = window.__midiaiPricingCache || window.__midiaiGetPricingCache?.();
-  const products = Array.isArray(pricing?.products) ? pricing.products : [];
-  const merged = new Map();
+let cachedCatalogProducts = [];
 
+function grantKindFromRaw(raw) {
+  if (raw && raw.grantKind) return String(raw.grantKind);
+  const id = String(raw?.productId || raw?.id || '').trim().toUpperCase();
+  const type = String(raw?.type || raw?.productType || raw?.entitlement || '').toLowerCase();
+  if (type === 'mirelo_credit_pack' || /^MIRELO_CREDIT_/.test(id)) return null;
+  if (type === 'credit_pack' || type === 'credits' || type === 'credit' || /^CREDIT_/.test(id)) return 'credit';
+  if (type === 'full_pass' || type === 'pass' || type === 'period' || /^PASS_/.test(id) || /^TEST_/.test(id)) return 'pass';
+  if (type === 'lifetime' || id === 'LIFETIME') return 'lifetime';
+  return null;
+}
+
+/** Merge server catalog + pricing cache. No hardcoded selling SKU seeds. */
+function loadCatalogProducts() {
+  const merged = new Map();
   const push = (raw) => {
     if (!raw) return;
     const id = String(raw.productId || raw.id || '').trim().toUpperCase();
     if (!id) return;
-    if (!(id.startsWith('PASS_') || id === 'LIFETIME')) return;
+    const grantKind = grantKindFromRaw(raw);
+    if (!grantKind) return;
     const name = String(
-      raw.nameKo || raw.titleKo || raw.name || raw.title || raw.productName || id
+      raw.name || raw.nameKo || raw.titleKo || raw.title || raw.productName || raw.orderNameKo || id
     );
     const price = Number(
-      raw.effectivePrice != null
-        ? raw.effectivePrice
-        : raw.salePriceKrw != null
-          ? raw.salePriceKrw
-          : raw.amount != null
-            ? raw.amount
-            : raw.krw != null
-              ? raw.krw
-              : raw.listPriceKrw
+      raw.price != null
+        ? raw.price
+        : raw.effectivePrice != null
+          ? raw.effectivePrice
+          : raw.salePriceKrw != null
+            ? raw.salePriceKrw
+            : raw.amount != null
+              ? raw.amount
+              : raw.krw != null
+                ? raw.krw
+                : raw.listPriceKrw
     );
     const status = String(raw.status || raw.saleStatus || 'active').toLowerCase();
-    const discontinued = status === 'discontinued' || status === 'archived' || status === 'hidden' || raw.active === false;
+    const discontinued =
+      raw.discontinued === true ||
+      raw.sellable === false ||
+      status === 'discontinued' ||
+      status === 'archived' ||
+      status === 'hidden' ||
+      status === 'paused' ||
+      raw.active === false ||
+      raw.saleOk === false;
+    const prev = merged.get(id);
     merged.set(id, {
       productId: id,
       name,
-      price: Number.isFinite(price) ? price : null,
-      discontinued
+      price: Number.isFinite(price) ? price : (prev && prev.price != null ? prev.price : null),
+      grantKind,
+      type: raw.type || grantKind,
+      creditAmount: Number(raw.creditAmount || 0) || 0,
+      durationDays: Number(raw.durationDays || 0) || 0,
+      discontinued,
+      sellable: !discontinued
     });
   };
 
-  fromWindow.forEach(push);
+  cachedCatalogProducts.forEach(push);
+  const pricing = window.__midiaiPricingCache || window.__midiaiGetPricingCache?.();
+  const products = Array.isArray(pricing?.products) ? pricing.products : [];
   products.forEach(push);
-
-  // Always offer the core KO license SKUs even if catalog is still loading.
-  ['PASS_7D', 'PASS_30D', 'PASS_90D', 'LIFETIME'].forEach((id) => {
-    if (!merged.has(id)) {
-      merged.set(id, {
-        productId: id,
-        name: id === 'LIFETIME' ? 'Lifetime' : id.replace('PASS_', '').replace('D', '일 Full'),
-        price: null,
-        discontinued: id === 'PASS_7D'
-      });
-    }
-  });
+  const fromPass = Array.isArray(window.__midiaiPassProducts) ? window.__midiaiPassProducts : [];
+  fromPass.forEach(push);
+  const fromCredits = Array.isArray(window.__midiaiCreditProducts) ? window.__midiaiCreditProducts : [];
+  fromCredits.forEach(push);
 
   return [...merged.values()].sort((a, b) => a.productId.localeCompare(b.productId));
+}
+
+function selectedAllowMode() {
+  const el = document.querySelector('input[name="adminBankAllowMode"]:checked');
+  const v = String(el?.value || 'selected').toLowerCase();
+  return v === 'all_selling' || v === 'disabled' || v === 'selected' ? v : 'selected';
 }
 
 function selectedAllowedIds() {
@@ -118,19 +143,35 @@ function syncAllowedHidden() {
   }
 }
 
+function syncAllowModeUi() {
+  const mode = selectedAllowMode();
+  const listWrap = $('adminBankAllowlistWrap');
+  if (listWrap) {
+    listWrap.hidden = mode !== 'selected';
+    listWrap.setAttribute('aria-hidden', mode !== 'selected' ? 'true' : 'false');
+  }
+  paintHealth();
+}
+
 function renderAllowedList(selectedIds = []) {
   const box = $('adminBankAllowedList');
   if (!box) return;
   const selected = new Set((selectedIds || []).map((x) => String(x).toUpperCase()));
   const rows = loadCatalogProducts();
+  if (!rows.length) {
+    box.innerHTML = '<p class="muted small">카탈로그에 지급 가능 상품이 없습니다. 가격/상품 관리에서 판매 상품을 확인하세요.</p>';
+    syncAllowedHidden();
+    return;
+  }
   box.innerHTML = rows.map((p) => {
     const id = esc(p.productId);
     const checked = selected.has(p.productId) ? 'checked' : '';
     const price = p.price != null ? formatKrw(p.price) : '가격 미확인';
+    const kindLabel = p.grantKind === 'credit' ? '크레딧' : (p.grantKind === 'pass' ? '기간권' : 'Lifetime');
     const mark = p.discontinued ? ' <em class="admin-bank-disc">(판매중단/비활성)</em>' : '';
     return `<label class="admin-bank-product-row">
       <input type="checkbox" data-bank-pid="${id}" ${checked}>
-      <span><b>${esc(p.name)}</b> <code>${id}</code> · ${esc(price)}${mark}</span>
+      <span><b>${esc(p.name)}</b> <code>${id}</code> · ${esc(kindLabel)} · ${esc(price)}${mark}</span>
     </label>`;
   }).join('');
   box.querySelectorAll('input[type="checkbox"][data-bank-pid]').forEach((el) => {
@@ -145,11 +186,14 @@ function renderAllowedList(selectedIds = []) {
 function paintHealth(settings) {
   const el = $('adminBankHealth');
   if (!el) return;
+  const mode = settings?.allowMode || selectedAllowMode();
   const s = settings || {
     enabled: !!$('adminBankEnabled')?.checked,
     bankName: String($('adminBankName')?.value || '').trim(),
     accountNumber: String($('adminBankAccount')?.value || '').trim(),
     accountHolder: String($('adminBankHolder')?.value || '').trim(),
+    allowMode: mode,
+    allowCreditProducts: !!$('adminBankAllowCredits')?.checked,
     allowedProductIds: selectedAllowedIds()
   };
   const allowed = Array.isArray(s.allowedProductIds) ? s.allowedProductIds : selectedAllowedIds();
@@ -161,12 +205,18 @@ function paintHealth(settings) {
   } else if (s.enabled !== true) {
     state = 'disabled';
     label = '비활성 — 운영 설정에서 활성화해야 구매 페이지에 안내가 보입니다.';
+  } else if (mode === 'disabled') {
+    state = 'no_products';
+    label = '상품 정책: 비활성 — 계좌이체 버튼이 표시되지 않습니다.';
+  } else if (mode === 'all_selling') {
+    state = 'ready';
+    label = `상품 정책: 판매중 전체 (지급 가능 유형 자동 포함${s.allowCreditProducts === true ? ', 크레딧 포함' : ', 크레딧 제외'})`;
   } else if (!allowed.length) {
     state = 'no_products';
-    label = '활성이나 허용 상품이 없음 — 일반 안내는 가능해도 신청 가능한 상품이 없습니다.';
+    label = '상품 정책: 선택만 — 허용 상품이 없어 신청 가능한 상품이 없습니다.';
   } else {
     state = 'ready';
-    label = `구매 페이지 표시 준비됨 (허용 ${allowed.length}개: ${allowed.join(', ')})`;
+    label = `상품 정책: 선택만 (허용 ${allowed.length}개: ${allowed.join(', ')})`;
   }
   el.dataset.state = state;
   el.textContent = `상태: ${label}`;
@@ -174,21 +224,27 @@ function paintHealth(settings) {
   el.classList.toggle('is-warn', state !== 'ready');
 }
 
-function applySettings(settings) {
+function applySettings(settings, catalogProducts) {
   const s = settings || {};
+  if (Array.isArray(catalogProducts)) cachedCatalogProducts = catalogProducts;
   if ($('adminBankEnabled')) $('adminBankEnabled').checked = s.enabled === true;
   if ($('adminBankName')) $('adminBankName').value = s.bankName || '카카오뱅크';
   if ($('adminBankAccount')) $('adminBankAccount').value = s.accountNumber || '';
   if ($('adminBankHolder')) $('adminBankHolder').value = s.accountHolder || '';
   if ($('adminBankCopy')) $('adminBankCopy').value = s.userCopyKo || '';
+  if ($('adminBankAllowCredits')) $('adminBankAllowCredits').checked = s.allowCreditProducts === true;
+  const mode = String(s.allowMode || 'selected').toLowerCase();
+  const modeEl = document.querySelector(`input[name="adminBankAllowMode"][value="${mode === 'all_selling' || mode === 'disabled' ? mode : 'selected'}"]`);
+  if (modeEl) modeEl.checked = true;
   renderAllowedList(Array.isArray(s.allowedProductIds) ? s.allowedProductIds : []);
+  syncAllowModeUi();
   paintHealth(s);
 }
 
 async function loadSettings() {
   flash('', true);
   const data = await callFn({ action: 'get_settings' });
-  applySettings(data.settings);
+  applySettings(data.settings, data.catalogProducts);
 }
 
 function readForm() {
@@ -200,9 +256,10 @@ function readForm() {
     bankName: String($('adminBankName')?.value || '').trim(),
     accountNumber: String($('adminBankAccount')?.value || '').trim(),
     accountHolder: String($('adminBankHolder')?.value || '').trim(),
+    allowMode: selectedAllowMode(),
     allowedProductIds,
     userCopyKo: String($('adminBankCopy')?.value || '').trim(),
-    allowCreditProducts: false
+    allowCreditProducts: !!$('adminBankAllowCredits')?.checked
   };
 }
 
@@ -233,10 +290,11 @@ async function loadList() {
     const id = esc(r.id);
     const amt = Number(r.amountSnapshot || r.amount);
     const amtTxt = Number.isFinite(amt) ? `${amt.toLocaleString('ko-KR')} ${esc(r.currency || 'KRW')}` : '-';
+    const kind = esc(r.grantKind || r.grantSnapshot?.kind || '');
     return `<tr>
       <td class="mono">${id.slice(0, 12)}</td>
       <td>${esc(r.email || r.uid || '')}</td>
-      <td>${esc(r.productName || r.productId || '')}</td>
+      <td>${esc(r.productName || r.productId || '')}${kind ? `<br><small>${kind}</small>` : ''}</td>
       <td>${amtTxt}</td>
       <td>${esc(r.depositorName || r.bankTransfer?.depositorName || '')}<br><small>${esc(r.depositAt || r.bankTransfer?.depositAt || '')}</small></td>
       <td>${esc(statusLabel(r.status))}</td>
@@ -275,7 +333,7 @@ function bindAdminBankTransferPanel() {
   $('adminBankTransferSaveBtn')?.addEventListener('click', () => {
     callFn(readForm())
       .then((data) => {
-        applySettings(data.settings);
+        applySettings(data.settings, data.catalogProducts);
         flash('계좌이체 설정을 저장했습니다.', true);
       })
       .catch((err) => flash(err.message || '저장 실패', false));
@@ -297,7 +355,10 @@ function bindAdminBankTransferPanel() {
     syncAllowedHidden();
     paintHealth();
   });
-  ['adminBankEnabled', 'adminBankName', 'adminBankAccount', 'adminBankHolder'].forEach((id) => {
+  document.querySelectorAll('input[name="adminBankAllowMode"]').forEach((el) => {
+    el.addEventListener('change', () => syncAllowModeUi());
+  });
+  ['adminBankEnabled', 'adminBankName', 'adminBankAccount', 'adminBankHolder', 'adminBankAllowCredits'].forEach((id) => {
     $(id)?.addEventListener('input', () => paintHealth());
     $(id)?.addEventListener('change', () => paintHealth());
   });

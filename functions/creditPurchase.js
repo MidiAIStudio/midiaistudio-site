@@ -26,6 +26,144 @@ function httpError(status, code, message) {
   return err;
 }
 
+/**
+ * Paid credit purchase grant (Kakao / PayPal / bank). Idempotent via creditPurchases/{paymentId}.
+ * Not for free/manual bonus grants.
+ */
+async function grantPaidCredits(db, admin, catalogEngine, {
+  uid,
+  paymentId,
+  productId,
+  creditAmount,
+  amount,
+  currency,
+  quoteId,
+  email,
+  orderName,
+  paymentMethod,
+  provider,
+  walletPool
+}) {
+  // Mirelo-only SKUs retired; do not credit any wallet from those product ids.
+  if (catalogEngine.isMireloCreditProductId(productId)) {
+    throw httpError(403, 'MIRELO_SALES_DISABLED', 'Mirelo 전용 크레딧 상품은 판매 종료되었습니다. 일반 크레딧을 이용해 주세요.');
+  }
+  const FieldValue = admin.firestore.FieldValue;
+  const pool = 'general';
+  void walletPool;
+  const purchaseRef = db.collection('creditPurchases').doc(paymentId);
+  const walletRef = db.collection('creditWalletsV2').doc(uid);
+  const quoteRef = quoteId ? db.collection('purchaseQuotes').doc(quoteId) : null;
+  const ledgerRef = db.collection('creditLedgerV2').doc();
+
+  return db.runTransaction(async (tx) => {
+    const purchaseSnap = await tx.get(purchaseRef);
+    if (purchaseSnap.exists) {
+      const row = purchaseSnap.data() || {};
+      if (row.uid && row.uid !== uid) {
+        throw httpError(403, 'UID_MISMATCH', '이미 다른 계정에서 처리된 결제입니다.');
+      }
+      if (row.status === 'credited' || row.granted === true) {
+        return {
+          alreadyCompleted: true,
+          balance: Number(row.balanceAfter != null ? row.balanceAfter : 0),
+          mireloBalance: Number(row.mireloBalanceAfter != null ? row.mireloBalanceAfter : 0),
+          walletPool: row.walletPool || pool,
+          creditAmount: Number(row.creditAmount || creditAmount),
+          creditSystemVersion: 2
+        };
+      }
+    }
+    if (quoteRef) {
+      const quoteSnap = await tx.get(quoteRef);
+      if (quoteSnap.exists) {
+        const q = quoteSnap.data() || {};
+        if (q.status === 'used' && String(q.paymentId || '') === String(paymentId)) {
+          const walletSnap = await tx.get(walletRef);
+          const wd = walletSnap.data() || {};
+          return {
+            alreadyCompleted: true,
+            balance: creditWalletV2.readBalanceV2(wd),
+            mireloBalance: creditWalletV2.readMireloBalanceV2(wd),
+            walletPool: pool,
+            creditAmount,
+            creditSystemVersion: 2
+          };
+        }
+        if (q.status === 'used' && q.paymentId && String(q.paymentId) !== String(paymentId)) {
+          throw httpError(409, 'QUOTE_USED', '이미 사용된 결제 견적입니다.');
+        }
+      }
+    }
+    const walletSnap = await tx.get(walletRef);
+    const wd = walletSnap.exists ? (walletSnap.data() || {}) : {};
+    const prev = creditWalletV2.readBalanceV2(wd);
+    const next = creditWalletV2.writeWalletLedgerV2(tx, {
+      walletRef,
+      ledgerRef,
+      uid,
+      prev,
+      delta: creditAmount,
+      FieldValue,
+      walletPool: pool,
+      ledger: {
+        type: 'purchase',
+        productId,
+        paymentId,
+        quoteId: quoteId || '',
+        walletPool: pool,
+        displayTitle: `Credit 구매 +${creditAmount}`
+      }
+    });
+    const generalAfter = next;
+    const mireloAfter = creditWalletV2.readMireloBalanceV2(wd);
+    const cur = String(currency || 'KRW').toUpperCase();
+    const method = String(paymentMethod || '').trim()
+      || (cur === 'USD' ? 'paypal' : 'kakaopay');
+    const payProvider = String(provider || '').trim()
+      || (cur === 'USD' ? 'paypal' : 'portone');
+    tx.set(purchaseRef, {
+      uid,
+      paymentId,
+      productId,
+      quoteId: quoteId || '',
+      creditAmount,
+      amount,
+      currency: cur,
+      email: email || '',
+      orderName: orderName || '',
+      productName: orderName || `Credit ${creditAmount}`,
+      paymentMethod: method,
+      provider: payProvider,
+      plan: 'credits',
+      productType: 'credit_pack',
+      walletPool: pool,
+      status: 'credited',
+      granted: true,
+      creditsGranted: true,
+      creditSystemVersion: 2,
+      balanceAfter: generalAfter,
+      mireloBalanceAfter: mireloAfter,
+      createdAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp()
+    }, { merge: true });
+    if (quoteRef) {
+      tx.set(quoteRef, {
+        status: 'used',
+        paymentId,
+        usedAt: FieldValue.serverTimestamp()
+      }, { merge: true });
+    }
+    return {
+      alreadyCompleted: false,
+      balance: generalAfter,
+      mireloBalance: mireloAfter,
+      walletPool: pool,
+      creditAmount
+    };
+  });
+}
+
 function createHandlers({
   db,
   admin,
@@ -48,137 +186,8 @@ function createHandlers({
     };
   }
 
-  async function grantCredits({
-    uid,
-    paymentId,
-    productId,
-    creditAmount,
-    amount,
-    currency,
-    quoteId,
-    email,
-    orderName,
-    paymentMethod,
-    provider,
-    walletPool
-  }) {
-    // Mirelo-only SKUs retired; do not credit any wallet from those product ids.
-    if (catalogEngine.isMireloCreditProductId(productId)) {
-      throw httpError(403, 'MIRELO_SALES_DISABLED', 'Mirelo 전용 크레딧 상품은 판매 종료되었습니다. 일반 크레딧을 이용해 주세요.');
-    }
-    const pool = 'general';
-    void walletPool;
-    const purchaseRef = db.collection('creditPurchases').doc(paymentId);
-    const walletRef = db.collection('creditWalletsV2').doc(uid);
-    const quoteRef = quoteId ? db.collection('purchaseQuotes').doc(quoteId) : null;
-    const ledgerRef = db.collection('creditLedgerV2').doc();
-
-    return db.runTransaction(async (tx) => {
-      const purchaseSnap = await tx.get(purchaseRef);
-      if (purchaseSnap.exists) {
-        const row = purchaseSnap.data() || {};
-        if (row.uid && row.uid !== uid) {
-          throw httpError(403, 'UID_MISMATCH', '이미 다른 계정에서 처리된 결제입니다.');
-        }
-        if (row.status === 'credited' || row.granted === true) {
-          return {
-            alreadyCompleted: true,
-            balance: Number(row.balanceAfter != null ? row.balanceAfter : 0),
-            mireloBalance: Number(row.mireloBalanceAfter != null ? row.mireloBalanceAfter : 0),
-            walletPool: row.walletPool || pool,
-            creditAmount: Number(row.creditAmount || creditAmount),
-            creditSystemVersion: 2
-          };
-        }
-      }
-      if (quoteRef) {
-        const quoteSnap = await tx.get(quoteRef);
-        if (quoteSnap.exists) {
-          const q = quoteSnap.data() || {};
-          if (q.status === 'used' && String(q.paymentId || '') === String(paymentId)) {
-            const walletSnap = await tx.get(walletRef);
-            const wd = walletSnap.data() || {};
-            return {
-              alreadyCompleted: true,
-              balance: creditWalletV2.readBalanceV2(wd),
-              mireloBalance: creditWalletV2.readMireloBalanceV2(wd),
-              walletPool: pool,
-              creditAmount,
-              creditSystemVersion: 2
-            };
-          }
-          if (q.status === 'used' && q.paymentId && String(q.paymentId) !== String(paymentId)) {
-            throw httpError(409, 'QUOTE_USED', '이미 사용된 결제 견적입니다.');
-          }
-        }
-      }
-      const walletSnap = await tx.get(walletRef);
-      const wd = walletSnap.exists ? (walletSnap.data() || {}) : {};
-      const prev = creditWalletV2.readBalanceV2(wd);
-      const next = creditWalletV2.writeWalletLedgerV2(tx, {
-        walletRef,
-        ledgerRef,
-        uid,
-        prev,
-        delta: creditAmount,
-        FieldValue,
-        walletPool: pool,
-        ledger: {
-          type: 'purchase',
-          productId,
-          paymentId,
-          quoteId: quoteId || '',
-          walletPool: pool,
-          displayTitle: `Credit 구매 +${creditAmount}`
-        }
-      });
-      const generalAfter = next;
-      const mireloAfter = creditWalletV2.readMireloBalanceV2(wd);
-      const cur = String(currency || 'KRW').toUpperCase();
-      const method = String(paymentMethod || '').trim()
-        || (cur === 'USD' ? 'paypal' : 'kakaopay');
-      const payProvider = String(provider || '').trim()
-        || (cur === 'USD' ? 'paypal' : 'portone');
-      tx.set(purchaseRef, {
-        uid,
-        paymentId,
-        productId,
-        quoteId: quoteId || '',
-        creditAmount,
-        amount,
-        currency: cur,
-        email: email || '',
-        orderName: orderName || '',
-        productName: orderName || `Credit ${creditAmount}`,
-        paymentMethod: method,
-        provider: payProvider,
-        plan: 'credits',
-        productType: 'credit_pack',
-        walletPool: pool,
-        status: 'credited',
-        granted: true,
-        creditsGranted: true,
-        creditSystemVersion: 2,
-        balanceAfter: generalAfter,
-        mireloBalanceAfter: mireloAfter,
-        createdAt: FieldValue.serverTimestamp(),
-        updatedAt: FieldValue.serverTimestamp()
-      }, { merge: true });
-      if (quoteRef) {
-        tx.set(quoteRef, {
-          status: 'used',
-          paymentId,
-          usedAt: FieldValue.serverTimestamp()
-        }, { merge: true });
-      }
-      return {
-        alreadyCompleted: false,
-        balance: generalAfter,
-        mireloBalance: mireloAfter,
-        walletPool: pool,
-        creditAmount
-      };
-    });
+  function grantCredits(args) {
+    return grantPaidCredits(db, admin, catalogEngine, args);
   }
 
   async function createCreditPurchaseQuote(req, res) {
@@ -573,6 +582,7 @@ function createHandlers({
 
 module.exports = {
   createHandlers,
+  grantPaidCredits,
   creditSalesKillSwitchOn,
   isCreditSalesKillSwitchOn: creditSalesKillSwitchOn
 };
