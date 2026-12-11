@@ -2677,8 +2677,7 @@ exports.recordAccessInfo = dualRegionHttps(async (req, res) => {
   }
 });
 
-// AI Assistant thumbs evaluations. Dual-region like other verified Seoul routes.
-// Ops deploy of these endpoints requires separate approval.
+// AI Assistant thumbs evaluations. Dual-region (keep us-central1 + asia-northeast3).
 const assistantEvalHandlers = require('./assistantEval').createHandlers({
   db,
   admin,

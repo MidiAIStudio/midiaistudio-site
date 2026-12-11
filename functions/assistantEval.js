@@ -84,6 +84,9 @@ function createHandlers({ db, admin, cors, requireUser, requireAdmin }) {
         modified: Number(body.modified) || 0,
         removed: Number(body.removed) || 0
       };
+      // Ops/verify traffic: channel ops_verify or opsTest=true → excluded from user stats.
+      const opsTest = !!body.opsTest || channel === 'ops_verify' || /^\[OPS_TEST\]/i.test(comment);
+      const excludeFromStats = opsTest || !!body.excludeFromStats;
       const docId = `${user.uid}_${clientTurnId}`.slice(0, 700);
       const ref = db.collection('assistantEvaluations').doc(docId);
 
@@ -101,14 +104,8 @@ function createHandlers({ db, admin, cors, requireUser, requireAdmin }) {
 
       const result = await db.runTransaction(async (tx) => {
         const snap = await tx.get(ref);
-        if (snap.exists) {
-          return { duplicate: true, id: docId, evaluation: snap.data() };
-        }
-        const row = {
-          id: docId,
-          uid: user.uid,
-          createdAt: admin.firestore.FieldValue.serverTimestamp(),
-          createdAtMs: Date.now(),
+        const nowMs = Date.now();
+        const patch = {
           vote,
           reason,
           comment,
@@ -123,21 +120,33 @@ function createHandlers({ db, admin, cors, requireUser, requireAdmin }) {
           client: 'MidiAIStudio',
           clientTurnId,
           notesDelta,
-          detail
+          detail,
+          excludeFromStats,
+          opsTest,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          updatedAtMs: nowMs
+        };
+        if (snap.exists) {
+          // One doc per turn (no second evaluation). Same turn may change vote/reason/comment.
+          tx.set(ref, patch, { merge: true });
+          return { updated: true, id: docId };
+        }
+        const row = {
+          id: docId,
+          uid: user.uid,
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+          createdAtMs: nowMs,
+          ...patch
         };
         tx.set(ref, row);
-        return { duplicate: false, id: docId, evaluation: row };
+        return { updated: false, id: docId };
       });
 
-      if (result.duplicate) {
-        return res.status(409).json({
-          ok: false,
-          code: 'DUPLICATE',
-          message: '이미 이 작업에 대한 평가가 있습니다.',
-          evaluationId: result.id
-        });
-      }
-      return res.status(201).json({ ok: true, evaluationId: result.id });
+      return res.status(result.updated ? 200 : 201).json({
+        ok: true,
+        evaluationId: result.id,
+        updated: !!result.updated
+      });
     } catch (err) {
       const status = err.status || 500;
       console.error('submitAssistantEvaluation', err && err.message ? err.message : err);
@@ -154,7 +163,12 @@ function createHandlers({ db, admin, cors, requireUser, requireAdmin }) {
     const reasons = {};
     const byModel = {};
     const byVersion = {};
+    let excluded = 0;
     rows.forEach((r) => {
+      if (r.excludeFromStats || r.opsTest) {
+        excluded += 1;
+        return;
+      }
       const v = r.vote === 'down' ? 'down' : 'up';
       hist[v] += 1;
       if (v === 'down') {
@@ -174,6 +188,7 @@ function createHandlers({ db, admin, cors, requireUser, requireAdmin }) {
       up: hist.up,
       down: hist.down,
       upRate: total ? Math.round((hist.up / total) * 1000) / 10 : null,
+      excludedFromStats: excluded,
       reasons,
       byModel,
       byVersion
