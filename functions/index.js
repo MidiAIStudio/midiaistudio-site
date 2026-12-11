@@ -1,6 +1,7 @@
 const functions = require('firebase-functions');
 const admin = require('firebase-admin');
 const { defineSecret } = require('firebase-functions/params');
+const { onRequest: onRequestV2 } = require('firebase-functions/v2/https');
 
 admin.initializeApp();
 const db = admin.firestore();
@@ -811,12 +812,26 @@ const adminCreditHandlers = adminCredits.createHandlers({
   requireAdmin,
   userNotify
 });
-exports.adminGrantCredits = functions.https.onRequest(adminCreditHandlers.adminGrantCredits);
-exports.adminGrantPoints = functions.https.onRequest(adminCreditHandlers.adminGrantPoints);
-exports.adminDeductCredits = functions.https.onRequest(adminCreditHandlers.adminDeductCredits);
-exports.adminDeductPoints = functions.https.onRequest(adminCreditHandlers.adminDeductPoints);
-exports.adminCreditOverview = functions.https.onRequest(adminCreditHandlers.adminCreditOverview);
-exports.adminPointOverview = functions.https.onRequest(adminCreditHandlers.adminPointOverview);
+// Keep us-central1 in the list so deploy updates the US function and adds Seoul.
+// Omitting us-central1 would delete the US function. Min instances stay unset (0).
+function dualRegionHttps(handler) {
+  return onRequestV2({
+    region: ['us-central1', 'asia-northeast3'],
+    memory: '256MiB',
+    cpu: 1,
+    concurrency: 80,
+    timeoutSeconds: 60,
+    invoker: 'public'
+  }, handler);
+}
+exports.adminGrantCredits = dualRegionHttps(adminCreditHandlers.adminGrantCredits);
+exports.adminGrantPoints = dualRegionHttps(adminCreditHandlers.adminGrantPoints);
+exports.adminDeductCredits = dualRegionHttps(adminCreditHandlers.adminDeductCredits);
+exports.adminDeductPoints = dualRegionHttps(adminCreditHandlers.adminDeductPoints);
+exports.adminCreditOverview = dualRegionHttps(adminCreditHandlers.adminCreditOverview);
+exports.adminPointOverview = dualRegionHttps(adminCreditHandlers.adminPointOverview);
+// gen1 HTTPS. Already idempotent on operationId. The bulk scheduler stays in the US,
+// so this function is not copied to Seoul.
 exports.grantBulkCredits = functionsV1Https
   .runWith({ timeoutSeconds: 60, memory: '256MB' })
   .https.onRequest(adminCreditHandlers.grantBulkCredits);
@@ -880,7 +895,7 @@ function createWelcomeBenefitHandlers(extra) {
   });
 }
 const welcomeBenefitHandlers = createWelcomeBenefitHandlers();
-exports.getWelcomeBenefitConfig = functions.https.onRequest(welcomeBenefitHandlers.getWelcomeBenefitConfig);
+exports.getWelcomeBenefitConfig = dualRegionHttps(welcomeBenefitHandlers.getWelcomeBenefitConfig);
 exports.saveWelcomeBenefitConfig = functions.https.onRequest(welcomeBenefitHandlers.saveWelcomeBenefitConfig);
 exports.previewWelcomeBenefitEmail = functions.https.onRequest(welcomeBenefitHandlers.previewWelcomeBenefitEmail);
 /** Auth UID must match target; uses server-bound licenses.hwid only. */
@@ -2555,7 +2570,6 @@ exports.recordAccessInfo = functions.https.onRequest(async (req, res) => {
  * Optional GEMINI_API_KEY / GOOGLE_AI_API_KEY via env still preferred if present.
  * Without keys, keyword RAG template answers still work.
  */
-const { onRequest: onRequestV2 } = require('firebase-functions/v2/https');
 const { createSupportAiHandlers } = require('./supportAi');
 const supportAiHandlers = createSupportAiHandlers({ db, cors, requireUser });
 exports.supportAiReply = onRequestV2(
@@ -2609,10 +2623,22 @@ const bankTransferHandlers = bankTransfer.createHandlers({
   requireAdmin,
   loadRegionCharge
 });
-exports.getBankTransferPublicConfig = functions.https.onRequest(bankTransferHandlers.getBankTransferPublicConfig);
-exports.createBankTransferRequest = functions.https.onRequest(bankTransferHandlers.createBankTransferRequest);
-exports.cancelBankTransferRequest = functions.https.onRequest(bankTransferHandlers.cancelBankTransferRequest);
-exports.manageBankTransferAdmin = functions.https.onRequest(bankTransferHandlers.manageBankTransferAdmin);
+// Keep us-central1. Listing asia-northeast3 adds a second function and does not delete the US one.
+const bankTransferRegions = ['us-central1', 'asia-northeast3'];
+function bankTransferHttps(handler) {
+  return onRequestV2({
+    region: bankTransferRegions,
+    memory: '256MiB',
+    cpu: 1,
+    concurrency: 80,
+    timeoutSeconds: 60,
+    invoker: 'public'
+  }, handler);
+}
+exports.getBankTransferPublicConfig = bankTransferHttps(bankTransferHandlers.getBankTransferPublicConfig);
+exports.createBankTransferRequest = bankTransferHttps(bankTransferHandlers.createBankTransferRequest);
+exports.cancelBankTransferRequest = bankTransferHttps(bankTransferHandlers.cancelBankTransferRequest);
+exports.manageBankTransferAdmin = bankTransferHttps(bankTransferHandlers.manageBankTransferAdmin);
 
 /**
  * PortOne webhook. Signature is checked when PORTONE_WEBHOOK_SECRET is set.

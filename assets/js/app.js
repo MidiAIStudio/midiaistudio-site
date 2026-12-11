@@ -1,3 +1,4 @@
+import { createAdminCreditRequestGuard } from './admin-credit-idempotency.js?v=seoul-fn-3';
 import { applyGuidesI18n } from './guides-i18n.js?v=20260720-drop-zone';
 import { initSupportChat, applySupportChatBranding } from './support-chat.js?v=bank-final-1';
 import { initTheme, readPreference, setThemePreference } from './theme.js?v=theme-2';
@@ -85,6 +86,10 @@ import {
 } from './admin-user-logs.js?v=logs-toolbar-hide-1';
 
 const CONFIG = window.MIDIAI_CONFIG || {};
+function functionsBaseFor(name) {
+  if (typeof CONFIG.functionsBaseFor === 'function') return CONFIG.functionsBaseFor(name);
+  return String(CONFIG.functionsBaseUrl || '').replace(/\/$/, '');
+}
 function isCreditSalesKilled(){
   return CONFIG.CREDIT_SALES_KILL_SWITCH === true || CONFIG.creditSalesKillSwitch === true;
 }
@@ -2402,7 +2407,7 @@ async function initPurchasePoints(){
   try{
     // Purchase grid uses Firestore catalog. Stale getCreditProducts returns CREDIT_5/30/100
     // without status and would paint 6 cards before CREDIT_10 settles.
-    await loadCreditProducts(CONFIG.functionsBaseUrl, { sideEffectsOnly: true });
+    await loadCreditProducts(functionsBaseFor('getCreditProducts'), { sideEffectsOnly: true });
   }catch(_){}
   for(let i = 0; i < 40 && !(db && firestoreApi); i += 1){
     await new Promise((r)=>setTimeout(r, 50));
@@ -2416,7 +2421,7 @@ async function initPurchasePoints(){
     console.warn('CATALOG_FALLBACK_USED', { reason: 'initPurchasePoints', source: getPassCatalogSource() });
   }
   if(!isCreditCatalogReady() && isCreditPurchaseEnabled()){
-    try{ await loadCreditProducts(CONFIG.functionsBaseUrl); }catch(_){}
+    try{ await loadCreditProducts(functionsBaseFor('getCreditProducts')); }catch(_){}
   }
   markPurchaseStorefrontReady();
   rememberPassCatalogSession();
@@ -2816,7 +2821,7 @@ let bankTransferClientNonce = null;
 async function loadBankTransferPublicConfig(){
   if(!isPurchasePage || !isKoreanCheckout()) return null;
   try{
-    const base = String(CONFIG.functionsBaseUrl || '').replace(/\/$/, '');
+    const base = functionsBaseFor('getBankTransferPublicConfig');
     if(!base || base.includes('PASTE_')) throw new Error('Functions URL missing');
     const res = await fetch(`${base}/getBankTransferPublicConfig`, {
       method: 'POST',
@@ -4541,11 +4546,11 @@ function creditLedgerTitle(item){
 
 async function callOwnCreditJson(names, payload, freshToken){
   if(!currentUser) throw new Error('need_login');
-  const base = String(CONFIG.functionsBaseUrl || '').replace(/\/$/, '');
-  if(!base || base.includes('PASTE_')) throw new Error('functions_url');
+  if(!String(CONFIG.functionsBaseUrl || '') || String(CONFIG.functionsBaseUrl).includes('PASTE_')) throw new Error('functions_url');
   const token = await currentUser.getIdToken(!!freshToken);
   let lastErr = null;
   for(const name of names){
+    const base = functionsBaseFor(name);
     try{
       const res = await fetch(`${base}/${name}`, {
         method: 'POST',
@@ -12616,6 +12621,13 @@ function applyAdminCreditBalanceLocal(uid, balance){
     if(chip) chip.textContent = String(n);
   }
 }
+const adminCreditGuard = createAdminCreditRequestGuard(newAdminCreditIdempotencyKey);
+function setAdminCreditControlsBusy(uid, busy){
+  setAdminLicenseCreditBusy(uid, busy);
+  document.querySelectorAll('[data-crm-action="grant-points"],[data-crm-action="deduct-points"]').forEach(btn=>{
+    btn.disabled = !!busy;
+  });
+}
 function setAdminLicenseCreditBusy(uid, busy){
   const wrap = document.querySelector(`.admin-license-expand-inner[data-license-uid="${CSS.escape(String(uid||''))}"]`);
   if(!wrap) return;
@@ -12635,6 +12647,11 @@ function setAdminLicenseCreditBusy(uid, busy){
     delete bal.dataset.prevBalance;
   }
 }
+function newAdminCreditIdempotencyKey(){
+  const time = Date.now().toString(36);
+  const rand = Math.random().toString(36).slice(2, 10);
+  return (`web_${time}_${rand}`).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 80);
+}
 async function adminAdjustPointsForUid(uid, sign, { amount, reason, skipConfirm }={}){
   const target = String(uid || '').trim();
   const qty = Number(amount || 0);
@@ -12645,18 +12662,34 @@ async function adminAdjustPointsForUid(uid, sign, { amount, reason, skipConfirm 
   }
   const fnNames = sign > 0 ? ['adminGrantCredits', 'adminGrantPoints'] : ['adminDeductCredits', 'adminDeductPoints'];
   const label = sign > 0 ? '지급' : '회수';
-  if(!skipConfirm && !confirm(`${label} ${qty} 크레딧 할까요?`)) return;
+  const reasonText = String(reason || '').trim();
+  const logicalId = adminCreditGuard.logicalId(target, sign, qty, reasonText);
+  if(!adminCreditGuard.tryBegin()) return;
+  let outcome = null;
   try{
-    setAdminLicenseCreditBusy(target, true);
-    const result = await callFunctionJsonFallback(fnNames, { targetUid: target, amount: qty, reason: String(reason || '').trim() });
+    if(!skipConfirm && !confirm(`${label} ${qty} 크레딧 할까요?`)) return;
+    setAdminCreditControlsBusy(target, true);
+    const idempotencyKey = adminCreditGuard.keyFor(logicalId);
+    const result = await callFunctionJsonFallback(fnNames, {
+      targetUid: target,
+      amount: qty,
+      reason: reasonText,
+      idempotencyKey
+    });
+    outcome = 'ok';
     applyAdminCreditBalanceLocal(target, result.balance);
-    adminFlash(`${label} 완료 · 잔액 ${result.balance ?? '-'}`);
+    adminFlash(result.alreadyApplied
+      ? `이미 처리된 ${label} 요청입니다 · 잔액 ${result.balance ?? '-'}`
+      : `${label} 완료 · 잔액 ${result.balance ?? '-'}`);
     if(selectedAdminUid === target) renderAdminCrmPoints(target, { silent: true, balance: result.balance });
     return result;
   }catch(err){
+    outcome = err;
     alert(`${label} 실패: ${err?.message || err}`);
   }finally{
-    setAdminLicenseCreditBusy(target, false);
+    if(outcome) adminCreditGuard.finish(logicalId, outcome === 'ok' ? null : outcome);
+    setAdminCreditControlsBusy(target, false);
+    adminCreditGuard.end();
   }
 }
 async function fillAdminLicenseExpandCredits(uid){
@@ -16532,7 +16565,7 @@ function initForms(){
   });
 }
 async function callFunctionJsonRaw(name, payload){
-  const base = String(CONFIG.functionsBaseUrl || '').replace(/\/$/, '');
+  const base = functionsBaseFor(name);
   if(!base || base.includes('PASTE_')) throw new Error('Functions URL이 설정되지 않았습니다. assets/js/config.js의 functionsBaseUrl을 확인하세요.');
   if(!currentUser) throw new Error('Google 로그인 후 결제할 수 있습니다.');
   const token = await currentUser.getIdToken();

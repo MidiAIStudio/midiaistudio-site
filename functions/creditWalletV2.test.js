@@ -86,6 +86,21 @@ function memoryDb() {
   });
   assert.strictEqual(dup.alreadyApplied, true);
   assert.strictEqual(dup.balance, 12);
+  let conflict = null;
+  try {
+    await creditWalletV2.applyWalletCreditDeltaV2(db, FieldValue, {
+      uid: 'u1',
+      delta: 9,
+      ledgerId: 'pay_once',
+      ledger: { type: 'purchase' }
+    });
+  } catch (err) {
+    conflict = err;
+  }
+  assert.strictEqual(conflict && conflict.code, 'IDEMPOTENCY_CONFLICT');
+  assert.strictEqual(conflict.status, 409);
+  const afterConflict = await db.collection('creditWalletsV2').doc('u1').get();
+  assert.strictEqual(afterConflict.data().balance, 12);
 
   // V1 seed does not affect V2 read
   await db.collection('creditWallets').doc('u2').set({ balance: 100, creditBalance: 100 });

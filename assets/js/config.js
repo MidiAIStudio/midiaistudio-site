@@ -1,5 +1,5 @@
 window.MIDIAI_CONFIG = {
-  buildTag: "v121-md-cms-2",
+  buildTag: "v124-seoul-fn-3",
   seo: {
     // Paste Google Search Console HTML tag verification code value here
     googleSiteVerification: "",
@@ -17,6 +17,34 @@ window.MIDIAI_CONFIG = {
   },
   paypalClientId: "AafmcwWdMmC_lPmBJ1U0cnMqVml00HjXv0PO6MrE_Ev2PyeqhMTpRxCpbmYIlijp1w3DTbJHIXW8x7rA",
   functionsBaseUrl: "https://us-central1-midiaistudio.cloudfunctions.net",
+  functionsBaseUrlSeoul: "https://asia-northeast3-midiaistudio.cloudfunctions.net",
+  // Deployed in asia-northeast3 and checked in an isolated test.
+  // A name missing here keeps using functionsBaseUrl (us-central1).
+  // Grant/deduct and overview names are listed as pairs. The 404 fallback
+  // stays inside one region and does not replay a write on the other region.
+  seoulFunctionNames: [
+    "getBankTransferPublicConfig",
+    "createBankTransferRequest",
+    "cancelBankTransferRequest",
+    "manageBankTransferAdmin",
+    "getPointProducts",
+    "getCreditProducts",
+    "getPublicCatalog",
+    "getCreditBalanceV2",
+    "listCreditLedgerV2",
+    "adminGrantCredits",
+    "adminDeductCredits",
+    "adminGrantPoints",
+    "adminDeductPoints",
+    "adminCreditOverview",
+    "adminPointOverview",
+    "getWelcomeBenefitConfig"
+  ],
+  functionsBaseFor(name) {
+    const listed = Array.isArray(this.seoulFunctionNames) && this.seoulFunctionNames.indexOf(name) !== -1;
+    const base = listed ? this.functionsBaseUrlSeoul : this.functionsBaseUrl;
+    return String(base || "").replace(/\/$/, "");
+  },
   currency: "KRW",
   priceValue: "129000",
   priceDisplay: "129,000원",

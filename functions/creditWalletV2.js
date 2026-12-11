@@ -105,6 +105,15 @@ async function applyWalletCreditDeltaV2(db, FieldValue, {
     if (ledgerId) {
       const ledSnap = await tx.get(ledgerRef);
       if (ledSnap.exists) {
+        const prevRow = ledSnap.data() || {};
+        const prevAmount = Number(prevRow.amount != null ? prevRow.amount : prevRow.creditAmount);
+        const prevUid = String(prevRow.uid || '');
+        if (prevUid && prevUid !== String(uid || '')) {
+          throw httpError(409, 'IDEMPOTENCY_CONFLICT', '같은 멱등성 키로 다른 사용자 요청이 이미 처리되었습니다.');
+        }
+        if (Number.isFinite(prevAmount) && prevAmount !== delta) {
+          throw httpError(409, 'IDEMPOTENCY_CONFLICT', '같은 멱등성 키로 다른 금액 요청이 이미 처리되었습니다.');
+        }
         return {
           prev,
           balance: prev,

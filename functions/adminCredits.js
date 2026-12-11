@@ -12,6 +12,7 @@ const creditWalletV2 = require('./creditWalletV2');
 const MAX_GRANT = 10000;
 const MAX_BULK_RECIPIENTS = 400;
 const OP_ID_RE = /^[a-zA-Z0-9_-]{8,80}$/;
+const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9_-]{8,80}$/;
 const BULK_LEASE_MS = 12 * 60 * 1000;
 const MAX_BULK_OPS_PER_TICK = 1;
 const BULK_CREDIT_TYPES = new Set(['CREDIT_GRANT', 'CREDIT_DEDUCT']);
@@ -35,6 +36,26 @@ function httpError(status, code, message) {
   err.status = status;
   err.code = code;
   return err;
+}
+
+/**
+ * Optional client key. Absent key keeps one-grant-per-call so older programs
+ * and intentional repeat grants still work. Present key becomes the shared
+ * creditLedgerV2 id, so the same body applied in us-central1 and
+ * asia-northeast3 commits once. Firestore is a single database in
+ * asia-northeast3; the transaction is the atomic wallet + ledger write.
+ */
+function adminIdempotencyLedgerId(adminUid, rawKey) {
+  const key = String(rawKey || '').trim();
+  if (!key) return { ledgerId: '', idempotencyKey: '' };
+  if (!IDEMPOTENCY_KEY_RE.test(key)) {
+    throw httpError(400, 'IDEMPOTENCY_KEY_INVALID', '멱등성 키 형식이 올바르지 않습니다.');
+  }
+  const actor = String(adminUid || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 128);
+  return {
+    ledgerId: `adm_${actor}_${key}`.slice(0, 700),
+    idempotencyKey: key
+  };
 }
 
 function uniqueUids(raw) {
@@ -117,6 +138,7 @@ async function applyCreditDelta(db, FieldValue, {
   adminUid,
   operationId,
   ledgerId,
+  idempotencyKey,
   origin,
   walletPool
 }) {
@@ -137,6 +159,7 @@ async function applyCreditDelta(db, FieldValue, {
       type,
       reason: reason || '',
       adminUid: adminUid || '',
+      idempotencyKey: idempotencyKey || '',
       operationId: operationId || '',
       displayTitle: title,
       origin: origin || 'site_admin',
@@ -230,12 +253,18 @@ function createHandlers({ db, admin, cors, requireAdmin, userNotify }) {
       if (amount > MAX_GRANT) throw httpError(400, 'AMOUNT_TOO_LARGE', `최대 ${MAX_GRANT} Credits까지 가능합니다.`);
       const delta = sign > 0 ? amount : -amount;
       const type = sign > 0 ? 'admin_grant' : 'admin_deduct';
+      const idem = adminIdempotencyLedgerId(
+        adminUser.uid,
+        body.idempotencyKey || body.idempotency_key || ''
+      );
       const result = await applyCreditDelta(db, FieldValue, {
         uid: targetUid,
         amount: delta,
         type,
         reason,
         adminUid: adminUser.uid,
+        ledgerId: idem.ledgerId,
+        idempotencyKey: idem.idempotencyKey,
         origin: 'site_admin',
         walletPool
       });
@@ -254,15 +283,18 @@ function createHandlers({ db, admin, cors, requireAdmin, userNotify }) {
         balance: result.balance,
         mireloBalance: result.mireloBalance,
         amount: delta,
-        ledgerId: result.ledgerId || ''
+        ledgerId: result.ledgerId || '',
+        alreadyApplied: result.alreadyApplied === true
       });
-      queueAdminCreditNotify(userNotify, db, FieldValue, {
-        sign,
-        targetUid,
-        amount,
-        adminUid: adminUser.uid,
-        ledgerId: result.ledgerId || ''
-      });
+      if (!result.alreadyApplied) {
+        queueAdminCreditNotify(userNotify, db, FieldValue, {
+          sign,
+          targetUid,
+          amount,
+          adminUid: adminUser.uid,
+          ledgerId: result.ledgerId || ''
+        });
+      }
       return;
     } catch (err) {
       return res.status(err.status || 500).json({
