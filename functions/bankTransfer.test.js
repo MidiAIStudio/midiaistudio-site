@@ -6,12 +6,16 @@ const {
   publicSettings,
   DEFAULT_SETTINGS,
   STATUS,
+  BLOCKING_STATUSES,
+  USER_CANCELLABLE_STATUSES,
+  ADMIN_CANCELLABLE_STATUSES,
   PAYMENT_STATUS_LABEL_KO,
   ALLOW_MODES,
   resolveAllowMode,
   resolveGrantKind,
   assertProductAllowedBySettings,
   isAccountConfigured,
+  isBlockingBankStatus,
   paymentStatusLabelKo,
   formatKstDateTime,
   formatKrwAmount,
@@ -218,6 +222,40 @@ function testCreatePathWritesCleanContentContract() {
   assert.ok(!/`상태: \$\{STATUS\.DEPOSIT_PENDING\}`/.test(src));
 }
 
+function testDedupeBlockingStatuses() {
+  assert.ok(isBlockingBankStatus(STATUS.DEPOSIT_PENDING));
+  assert.ok(isBlockingBankStatus(STATUS.DEPOSIT_CONFIRMED));
+  assert.ok(isBlockingBankStatus(STATUS.UNVERIFIABLE));
+  assert.ok(isBlockingBankStatus(STATUS.GRANT_FAILED));
+  assert.ok(!isBlockingBankStatus(STATUS.CANCELLED));
+  assert.ok(!isBlockingBankStatus(STATUS.COMPLETED));
+  assert.ok(BLOCKING_STATUSES.has(STATUS.DEPOSIT_PENDING));
+  assert.ok(USER_CANCELLABLE_STATUSES.has(STATUS.DEPOSIT_PENDING));
+  assert.ok(!USER_CANCELLABLE_STATUSES.has(STATUS.DEPOSIT_CONFIRMED));
+  assert.ok(ADMIN_CANCELLABLE_STATUSES.has(STATUS.UNVERIFIABLE));
+  assert.ok(!ADMIN_CANCELLABLE_STATUSES.has(STATUS.DEPOSIT_CONFIRMED));
+  assert.ok(!ADMIN_CANCELLABLE_STATUSES.has(STATUS.GRANT_FAILED));
+}
+
+function testCancelAndOrphanSourceContract() {
+  const src = require('fs').readFileSync(require('path').join(__dirname, 'bankTransfer.js'), 'utf8');
+  assert.ok(/cancelBankTransferOrder/.test(src));
+  assert.ok(/runTransaction/.test(src));
+  assert.ok(/listOrphanBankOrders/.test(src));
+  assert.ok(/restoreTicketFromBankOrder/.test(src));
+  assert.ok(/DUPLICATE_PENDING/.test(src));
+  assert.ok(/canUserCancel/.test(src));
+  assert.ok(/cancelBankTransferRequestHttp/.test(src));
+  // Cancelled/completed must not block repurchase in soft dedupe.
+  assert.ok(/isBlockingBankStatus/.test(src));
+  assert.ok(/findOpenBankOrderForProduct/.test(src));
+}
+
+function testIndexExportsCancelEndpoint() {
+  const src = require('fs').readFileSync(require('path').join(__dirname, 'index.js'), 'utf8');
+  assert.ok(/exports\.cancelBankTransferRequest/.test(src));
+}
+
 testNormalizeDefaults();
 testLegacyObsoleteFlagsDoNotBlock();
 testPublicReadyFromAccountNotStoredEnabled();
@@ -231,4 +269,7 @@ testObsoleteAllowModeDisabledNoLongerBlocks();
 testDepositAtNoLongerRequiredInSourceContract();
 testUserFacingTicketBodyHidesInternals();
 testCreatePathWritesCleanContentContract();
+testDedupeBlockingStatuses();
+testCancelAndOrphanSourceContract();
+testIndexExportsCancelEndpoint();
 console.log('bankTransfer.test.js OK');

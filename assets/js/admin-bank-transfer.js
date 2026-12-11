@@ -112,6 +112,7 @@ async function loadList() {
     box.innerHTML = '<p class="muted small">신청이 없습니다.</p>';
     return;
   }
+  const highlight = String(new URLSearchParams(location.search).get('order') || '').trim();
   box.innerHTML = `<table class="admin-table"><thead><tr>
     <th>신청</th><th>사용자</th><th>상품</th><th>금액</th><th>입금자</th><th>상태</th><th>관리</th>
   </tr></thead><tbody>${rows.map((r) => {
@@ -119,7 +120,8 @@ async function loadList() {
     const amt = Number(r.amountSnapshot || r.amount);
     const amtTxt = Number.isFinite(amt) ? `${amt.toLocaleString('ko-KR')} ${esc(r.currency || 'KRW')}` : '-';
     const kind = esc(r.grantKind || r.grantSnapshot?.kind || '');
-    return `<tr>
+    const rowCls = highlight && highlight === r.id ? ' is-open' : '';
+    return `<tr class="${rowCls}" data-bt-order-row="${id}">
       <td class="mono">${id.slice(0, 12)}</td>
       <td>${esc(r.email || r.uid || '')}</td>
       <td>${esc(r.productName || r.productId || '')}${kind ? `<br><small>${kind}</small>` : ''}</td>
@@ -141,7 +143,7 @@ async function loadList() {
         <button type="button" class="secondary mini-btn" data-bt-act="reprocess_grant" data-bt-id="${id}">재지급</button>
         <button type="button" class="secondary mini-btn" data-bt-act="mark_unverifiable" data-bt-id="${id}">미확인</button>
         <button type="button" class="secondary mini-btn danger-btn" data-bt-act="cancel" data-bt-id="${id}">취소</button>
-        ${r.supportTicketId ? `<a class="secondary mini-btn" href="./admin.html?tab=tickets&open=${encodeURIComponent(r.supportTicketId)}">문의</a>` : ''}
+        ${r.supportTicketId ? `<a class="secondary mini-btn" href="./admin.html?tab=tickets&open=${encodeURIComponent(r.supportTicketId)}">문의</a>` : `<button type="button" class="secondary mini-btn" data-bt-act="restore_ticket" data-bt-id="${id}">문의복구</button>`}
       </td>
     </tr>`;
   }).join('')}</tbody></table>`;
@@ -150,11 +152,74 @@ async function loadList() {
     btn.addEventListener('click', () => {
       const action = btn.getAttribute('data-bt-act');
       const orderId = btn.getAttribute('data-bt-id');
+      if (action === 'cancel') {
+        if (!window.confirm('테스트/미입금 신청만 취소하세요. 입금 확인·지급 완료 건은 취소할 수 없습니다.')) return;
+      }
       const memo = window.prompt('관리 메모 (선택)', '') || '';
       callFn({ action, orderId, requestId: orderId, memo })
         .then(() => {
           flash('처리되었습니다.', true);
-          return loadList();
+          return Promise.all([loadList(), loadOrphans()]);
+        })
+        .catch((err) => flash(err.message || '처리 실패', false));
+    });
+  });
+  if (highlight) {
+    const row = box.querySelector(`[data-bt-order-row="${CSS.escape(highlight)}"]`);
+    try { row?.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (_) { row?.scrollIntoView(true); }
+  }
+}
+
+async function loadOrphans() {
+  const box = $('adminBankTransferOrphans');
+  if (!box) return;
+  const data = await callFn({ action: 'list_orphans' });
+  const orphans = Array.isArray(data.orphans) ? data.orphans : [];
+  const countEl = $('adminBankTransferOrphanCount');
+  if (countEl) countEl.textContent = `${orphans.length}건`;
+  if (!orphans.length) {
+    box.innerHTML = '<p class="muted small">티켓이 없는 미결 신청이 없습니다. (자동 취소/삭제는 하지 않습니다.)</p>';
+    return;
+  }
+  box.innerHTML = `<table class="admin-table"><thead><tr>
+    <th>신청</th><th>사용자</th><th>상품</th><th>상태</th><th>관리</th>
+  </tr></thead><tbody>${orphans.map((r) => {
+    const id = esc(r.orderId);
+    return `<tr>
+      <td class="mono">${id.slice(0, 12)}</td>
+      <td>${esc(r.email || r.uid || '')}</td>
+      <td>${esc(r.productName || r.productId || '')}<br><small>${esc(r.depositorName || '')}</small></td>
+      <td>${esc(r.statusLabel || statusLabel(r.status))}</td>
+      <td class="admin-ticket-reply-actions">
+        ${r.canRestoreTicket ? `<button type="button" class="secondary mini-btn" data-bt-orphan-act="restore_ticket" data-bt-id="${id}">문의복구</button>` : ''}
+        ${r.canAdminCancel ? `<button type="button" class="secondary mini-btn danger-btn" data-bt-orphan-act="cancel" data-bt-id="${id}">미입금취소</button>` : ''}
+        <button type="button" class="secondary mini-btn" data-bt-orphan-act="inspect_order" data-bt-id="${id}">상세</button>
+      </td>
+    </tr>`;
+  }).join('')}</tbody></table>`;
+  box.querySelectorAll('[data-bt-orphan-act]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const action = btn.getAttribute('data-bt-orphan-act');
+      const orderId = btn.getAttribute('data-bt-id');
+      if (action === 'cancel') {
+        if (!window.confirm('티켓이 없는 미입금/미확인 신청만 취소합니다. 실입금이 없는지 확인했나요?')) return;
+      }
+      const memo = action === 'inspect_order' ? '' : (window.prompt('관리 메모 (선택)', '') || '');
+      callFn({ action, orderId, requestId: orderId, memo })
+        .then((out) => {
+          if (action === 'inspect_order') {
+            window.alert(JSON.stringify({
+              orderId: out.order?.id,
+              status: out.order?.status,
+              ticketId: out.ticketId,
+              ticketExists: out.ticketExists,
+              orphan: out.orphan,
+              canAdminCancel: out.canAdminCancel
+            }, null, 2));
+            return null;
+          }
+          flash(action === 'restore_ticket' ? '문의 티켓을 복구했습니다.' : '처리되었습니다.', true);
+          return Promise.all([loadList(), loadOrphans()]);
         })
         .catch((err) => flash(err.message || '처리 실패', false));
     });
@@ -165,7 +230,7 @@ function bindAdminBankTransferPanel() {
   if (document.body.dataset.adminBankTransferBound) return;
   document.body.dataset.adminBankTransferBound = '1';
   $('adminBankTransferReloadBtn')?.addEventListener('click', () => {
-    Promise.all([loadSettings(), loadList()]).catch((err) => flash(err.message || '불러오기 실패', false));
+    Promise.all([loadSettings(), loadList(), loadOrphans()]).catch((err) => flash(err.message || '불러오기 실패', false));
   });
   $('adminBankTransferSaveBtn')?.addEventListener('click', () => {
     callFn(readForm())
@@ -178,6 +243,9 @@ function bindAdminBankTransferPanel() {
   $('adminBankTransferStatusFilter')?.addEventListener('change', () => {
     loadList().catch((err) => flash(err.message || '목록 실패', false));
   });
+  $('adminBankTransferOrphanReloadBtn')?.addEventListener('click', () => {
+    loadOrphans().catch((err) => flash(err.message || '고아 신청 조회 실패', false));
+  });
   ['adminBankName', 'adminBankAccount', 'adminBankHolder'].forEach((id) => {
     $(id)?.addEventListener('input', () => paintHealth());
     $(id)?.addEventListener('change', () => paintHealth());
@@ -187,5 +255,5 @@ function bindAdminBankTransferPanel() {
 export function initAdminBankTransferPanel() {
   if (!$('adminBankTransferSection')) return;
   bindAdminBankTransferPanel();
-  Promise.all([loadSettings(), loadList()]).catch((err) => flash(err.message || '불러오기 실패', false));
+  Promise.all([loadSettings(), loadList(), loadOrphans()]).catch((err) => flash(err.message || '불러오기 실패', false));
 }

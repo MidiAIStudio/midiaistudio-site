@@ -3264,11 +3264,64 @@ async function submitBankTransferRequest(){
     }
     renderBankTransferSuccess(result);
   }catch(err){
+    if(err?.code === 'DUPLICATE_PENDING' || err?.data?.code === 'DUPLICATE_PENDING'){
+      renderBankTransferDuplicatePending(err);
+      return;
+    }
     if(msg){ msg.textContent = err.message || '신청에 실패했습니다.'; msg.style.color = '#ff9aac'; }
   }finally{
     bankTransferSubmitInFlight = false;
     if(btn) btn.disabled = false;
   }
+}
+function renderBankTransferDuplicatePending(err){
+  const body = $('purchaseModalBody');
+  const data = err?.data || {};
+  const ticketId = data.ticketId || '';
+  const orderId = data.orderId || data.requestId || '';
+  const ticketExists = data.ticketExists !== false && !!ticketId;
+  const canCancel = data.canUserCancel === true;
+  const statusLabel = data.statusLabel || bankPaymentStatusLabel(data.paymentStatus) || '처리 중';
+  const ticketHref = ticketExists
+    ? `./my-tickets.html?open=${encodeURIComponent(ticketId)}`
+    : './my-tickets.html';
+  const supportHref = './support.html';
+  if(!body){
+    alert(err?.message || '이미 처리 중인 신청이 있습니다.');
+    return;
+  }
+  body.innerHTML = `<h3 id="purchaseModalTitle">이미 진행 중인 신청</h3>
+    <p class="purchase-modal-lead">${esc(err?.message || '이미 처리 중인 계좌이체 신청이 있습니다.')}</p>
+    <div class="purchase-bank-purchase">
+      <div><span>상태</span><strong>${esc(statusLabel)}</strong></div>
+      ${orderId ? `<div><span>신청</span><strong class="mono">${esc(String(orderId).slice(0, 12))}…</strong></div>` : ''}
+    </div>
+    <p class="purchase-bank-grant-note">취소·완료된 신청은 재구매를 막지 않습니다. 문의 기록이 없으면 고객지원으로 안내해 주세요.</p>
+    <div class="purchase-modal-actions" style="flex-wrap:wrap;gap:8px">
+      ${ticketExists
+        ? `<a class="secondary" href="${esc(ticketHref)}">기존 문의 보기</a>`
+        : `<a class="secondary" href="${esc(supportHref)}">고객지원에 도움 요청</a>`}
+      ${canCancel && (ticketId || orderId)
+        ? `<button type="button" class="secondary danger-btn" data-purchase-modal="bank-cancel-inflight" data-ticket-id="${esc(ticketId)}" data-order-id="${esc(orderId)}">미입금 신청 취소</button>`
+        : ''}
+      <button type="button" class="primary" data-purchase-modal="close">닫기</button>
+    </div>`;
+  body.querySelector('[data-purchase-modal="bank-cancel-inflight"]')?.addEventListener('click', async ()=>{
+    const ok = confirm(
+      '아직 입금하지 않으셨나요? 입금하지 않은 경우에만 구매 신청을 취소해 주세요. 이미 입금하셨다면 고객지원 답변을 기다려 주세요.'
+    );
+    if(!ok) return;
+    try{
+      const tid = body.querySelector('[data-purchase-modal="bank-cancel-inflight"]')?.getAttribute('data-ticket-id') || '';
+      const oid = body.querySelector('[data-purchase-modal="bank-cancel-inflight"]')?.getAttribute('data-order-id') || '';
+      await callFunctionJson('cancelBankTransferRequest', tid ? { ticketId: tid } : { orderId: oid });
+      alert('구매 신청이 취소되었습니다. 다시 신청해 주세요.');
+      bankTransferClientNonce = newBankTransferClientNonce();
+      showPurchaseBankTransferView();
+    }catch(cancelErr){
+      alert(cancelErr?.message || '취소에 실패했습니다.');
+    }
+  });
 }
 function applyPurchaseSellGate(){
   if(!isPurchasePage) return;
@@ -6678,6 +6731,30 @@ function stopMyTicketReplies(){
   }
   myTicketReplyUnsub = null;
 }
+function bankTicketPayStatus(t){
+  return String(t?.bankTransferFields?.status || t?.bankPaymentStatus || '').toLowerCase();
+}
+function canUserCancelBankTicket(t){
+  if(!isBankTransferTicket(t)) return false;
+  if(String(t.status)==='closed' || t.conversationMode==='closed'){
+    // Soft-closed chat may still have unpaid pending order — allow cancel via order id.
+  }
+  return bankTicketPayStatus(t) === 'deposit_pending';
+}
+function myTicketBankActionsHtml(t){
+  if(!isBankTransferTicket(t)) return '';
+  const paySt = bankTicketPayStatus(t);
+  const payLabel = bankPaymentStatusLabel(paySt) || paySt || '';
+  const bits = [];
+  if(payLabel){
+    bits.push(`<span class="muted small">결제 상태: ${esc(payLabel)}</span>`);
+  }
+  if(canUserCancelBankTicket(t)){
+    bits.push(`<button type="button" class="secondary mini-btn danger-btn" data-bank-cancel-purchase="${esc(t.id)}">구매 신청 취소</button>`);
+  }
+  if(!bits.length) return '';
+  return `<div class="my-ticket-bank-actions" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0">${bits.join('')}</div>`;
+}
 function myTicketRowHtml(t){
   const open = myTicketOpenId === t.id;
   const unreadCls = hasUnreadTicketReply(t) ? ' is-unread' : '';
@@ -6686,6 +6763,7 @@ function myTicketRowHtml(t){
   const preview = isBank
     ? bankTicketListPreview(t)
     : String(t.lastMessage || t.content || '').replace(/\s+/g,' ').slice(0, 72);
+  const closed = String(t.status)==='closed' || t.conversationMode==='closed';
   return `<article class="my-ticket-item${open?' is-open':''}${unreadCls}" data-my-ticket="${esc(t.id)}">
     <button type="button" class="my-ticket-summary" data-my-ticket-toggle="${esc(t.id)}" aria-expanded="${open?'true':'false'}">
       <span class="my-ticket-summary-main">
@@ -6698,9 +6776,10 @@ function myTicketRowHtml(t){
       </span>
     </button>
     <div class="my-ticket-panel" data-my-ticket-panel="${esc(t.id)}" ${open?'':'hidden'}>
+      ${myTicketBankActionsHtml(t)}
       <div class="my-ticket-chat admin-chat-thread" data-my-replies="${esc(t.id)}"><p class="muted admin-chat-empty">대화를 불러오는 중...</p></div>
-      ${String(t.status)==='closed' || t.conversationMode==='closed'
-        ? `<div class="my-ticket-closed-note">종료된 상담입니다. 새 문제가 있으면 <a href="./support.html">새 문의</a>를 작성해 주세요.</div>`
+      ${closed
+        ? `<div class="my-ticket-closed-note">종료된 상담입니다. 새 문제가 있으면 <a href="./support.html">새 문의</a>를 작성해 주세요.${canUserCancelBankTicket(t) ? ' 미입금 구매 신청은 위에서 취소할 수 있습니다.' : ''}</div>`
         : `<form class="reply-form my-ticket-composer admin-chat-composer" data-ticket="${esc(t.id)}">
             <textarea rows="1" placeholder="${esc(tr('chat_placeholder'))}" required></textarea>
             <div class="admin-ticket-reply-actions">
@@ -6741,6 +6820,13 @@ function bindMyTicketList(list){
   if(!list.dataset.myTicketBound){
     list.dataset.myTicketBound='1';
     list.addEventListener('click', (e)=>{
+      const cancelBtn = e.target.closest('[data-bank-cancel-purchase]');
+      if(cancelBtn){
+        e.preventDefault();
+        e.stopPropagation();
+        cancelBankPurchaseFromTicket(cancelBtn.getAttribute('data-bank-cancel-purchase'));
+        return;
+      }
       const btn = e.target.closest('[data-my-ticket-toggle]');
       if(!btn) return;
       e.preventDefault();
@@ -6753,6 +6839,19 @@ function bindMyTicketList(list){
   }
   bindTicketActions(list);
   bindReplyForms(list);
+}
+async function cancelBankPurchaseFromTicket(ticketId){
+  if(!currentUser || !ticketId) return;
+  const ok = confirm(
+    '아직 입금하지 않으셨나요? 입금하지 않은 경우에만 구매 신청을 취소해 주세요. 이미 입금하셨다면 고객지원 답변을 기다려 주세요.'
+  );
+  if(!ok) return;
+  try{
+    await callFunctionJson('cancelBankTransferRequest', { ticketId });
+    alert('구매 신청이 취소되었습니다. 같은 상품을 다시 신청할 수 있습니다.');
+  }catch(err){
+    alert(err?.message || '구매 신청 취소에 실패했습니다.');
+  }
 }
 function expandMyTicket(ticketId, listRoot){
   if(!ticketId) return;
@@ -7331,9 +7430,9 @@ function ticketShell(t, detail=false, admin=false){
     if(t.bankTransferFields){
       if(admin){
         const adminActs = bankReqId
-          ? `\n<div class="admin-ticket-reply-actions" style="margin-top:8px"><button type="button" class="secondary mini-btn" data-bt-ticket-act="confirm_deposit" data-bt-id="${esc(bankReqId)}">입금확인</button><button type="button" class="primary mini-btn" data-bt-ticket-act="confirm_and_grant" data-bt-id="${esc(bankReqId)}">확인+지급</button><button type="button" class="secondary mini-btn" data-bt-ticket-act="grant" data-bt-id="${esc(bankReqId)}">지급</button><a class="secondary mini-btn" href="./admin.html?tab=bankTransfer">계좌이체 관리</a></div>`
+          ? `\n<div class="admin-ticket-reply-actions" style="margin-top:8px"><button type="button" class="secondary mini-btn" data-bt-ticket-act="confirm_deposit" data-bt-id="${esc(bankReqId)}">입금확인</button><button type="button" class="primary mini-btn" data-bt-ticket-act="confirm_and_grant" data-bt-id="${esc(bankReqId)}">확인+지급</button><button type="button" class="secondary mini-btn" data-bt-ticket-act="grant" data-bt-id="${esc(bankReqId)}">지급</button><button type="button" class="secondary mini-btn" data-bt-ticket-act="reprocess_grant" data-bt-id="${esc(bankReqId)}">재지급</button><button type="button" class="secondary mini-btn" data-bt-ticket-act="mark_unverifiable" data-bt-id="${esc(bankReqId)}">미확인</button><button type="button" class="secondary mini-btn danger-btn" data-bt-ticket-act="cancel" data-bt-id="${esc(bankReqId)}">신청취소</button><a class="secondary mini-btn" href="./admin.html?tab=bankTransfer&order=${encodeURIComponent(bankReqId)}">결제기록</a><a class="secondary mini-btn" href="./admin.html?tab=bankTransfer">계좌이체 관리</a></div>`
           : '';
-        bankBlock = `<div class="admin-ticket-ai-summary"><b>계좌이체 입금 확인</b>\n신청 ID: ${esc(bankReqId)}\n상품: ${esc(bankFields.productName||'')} (${esc(bankFields.productId||'')})\n금액: ${esc(bankAmountText)}\n입금자: ${esc(bankFields.depositorName||'')}\n지급 계정: ${esc(bankFields.provisioningEmail || t.email || '')}\n신청 접수: ${esc(bankReceivedLabel)}${bankDepositLegacy}\n상태: ${esc(bankPayLabel || bankFields.status ||'')}${adminActs}</div>`;
+        bankBlock = `<div class="admin-ticket-ai-summary"><b>계좌이체 입금 확인</b>\n신청 ID: ${esc(bankReqId)}\n상품: ${esc(bankFields.productName||'')} (${esc(bankFields.productId||'')})\n금액: ${esc(bankAmountText)}\n입금자: ${esc(bankFields.depositorName||'')}\n지급 계정: ${esc(bankFields.provisioningEmail || t.email || '')}\n신청 접수: ${esc(bankReceivedLabel)}${bankDepositLegacy}\n결제 상태: ${esc(bankPayLabel || bankFields.status ||'')} · 상담 상태: ${esc(t.status||'open')}${adminActs}</div>`;
       } else {
         bankBlock = `<div class="admin-ticket-ai-summary"><b>계좌이체 입금 확인</b>\n구매 상품: ${esc(bankFields.productName||'')}\n입금 금액: ${esc(bankAmountText)}\n입금자명: ${esc(bankFields.depositorName||'')}\n지급 계정: ${esc(bankFields.provisioningEmail || t.email || '')}\n신청 일시: ${esc(bankReceivedLabel)}${bankDepositLegacy}\n상태: ${esc(bankPayLabel)}</div>`;
       }
@@ -7798,6 +7897,14 @@ async function deleteTicket(ticketId){
 }
 async function closeTicket(ticketId){
   if(!currentUser)return;
+  const ticket = (myTicketRows || []).find((t)=>t.id===ticketId)
+    || (adminTicketRows || []).find((t)=>t.id===ticketId)
+    || null;
+  const isBank = ticket ? isBankTransferTicket(ticket) : false;
+  if(isBank){
+    await closeBankTransferTicket(ticketId, ticket);
+    return;
+  }
   if(!confirm('상담을 종료하시겠습니까?\n종료하면 이 상담 대화는 삭제됩니다.')) return;
   try{
     await callFunctionJsonFallback(['supportCloseTicket'], { ticketId });
@@ -7806,6 +7913,59 @@ async function closeTicket(ticketId){
       return;
     }
   }catch(e){ alert(e.message); }
+}
+async function closeBankTransferTicket(ticketId, ticket){
+  const paySt = bankTicketPayStatus(ticket);
+  let cancelPurchase = false;
+  let acknowledgeOpenPayment = false;
+  if(paySt === 'deposit_pending'){
+    const choice = window.prompt(
+      '계좌이체 상담 종료\n\n아직 입금 확인 대기 중인 구매 신청이 있습니다.\n상담 종료만으로는 구매가 취소되지 않습니다.\n\n1 = 상담만 종료 (신청 유지)\n2 = 미입금이므로 구매 신청 취소 후 종료\n취소 = 닫기',
+      '1'
+    );
+    if(choice == null) return;
+    const c = String(choice).trim();
+    if(c === '2'){
+      if(!confirm('아직 입금하지 않으셨나요? 입금하지 않은 경우에만 구매 신청을 취소해 주세요. 이미 입금하셨다면 고객지원 답변을 기다려 주세요.')) return;
+      cancelPurchase = true;
+    } else if(c !== '1'){
+      return;
+    }
+  } else if(paySt === 'deposit_confirmed' || paySt === 'grant_failed' || paySt === 'unverifiable'){
+    if(!isAdminUser){
+      alert(
+        paySt === 'deposit_confirmed'
+          ? '입금이 확인된 신청입니다. 지급 처리가 끝날 때까지 기다려 주세요.'
+          : paySt === 'grant_failed'
+            ? '지급 처리 오류 상태입니다. 고객지원 안내를 기다려 주세요.'
+            : '입금 확인이 필요한 상태입니다. 고객지원 답변을 기다려 주세요.'
+      );
+      return;
+    }
+    if(!confirm(`결제 상태가 "${bankPaymentStatusLabel(paySt) || paySt}" 입니다.\n상담만 종료하고 결제 기록은 유지합니다. 계속할까요?`)) return;
+    acknowledgeOpenPayment = true;
+  } else {
+    if(!confirm('계좌이체 상담을 종료할까요?\n결제 기록과 입금 정보는 관리자 화면에 유지됩니다.')) return;
+  }
+  try{
+    await callFunctionJsonFallback(['supportCloseTicket'], {
+      ticketId,
+      cancelPurchase,
+      acknowledgeOpenPayment
+    });
+    if(page==='ticket.html' || page==='my-tickets.html'){
+      location.href='./my-tickets.html';
+      return;
+    }
+    if(page==='admin.html') renderAdminTicketTable?.();
+  }catch(e){
+    const code = e?.code || e?.data?.code || '';
+    if(code === 'BANK_CLOSE_PENDING' || code === 'BANK_CLOSE_NEEDS_GRANT' || code === 'BANK_CLOSE_GRANT_FAILED' || code === 'BANK_CLOSE_UNVERIFIABLE'){
+      alert(e.message || '결제 상태를 확인한 뒤 다시 시도해 주세요.');
+      return;
+    }
+    alert(e.message || '종료에 실패했습니다.');
+  }
 }
 function stopMyTicketsListener(){
   stopMyTicketReplies();
@@ -8937,11 +9097,15 @@ function renderAdminTicketTable(){
           const recvTxt = formatBankKstDateTime(bf.receivedAt || bf.submittedAt) || '';
           const amtTxt = formatBankKrwAmount(bf.amount) || `${bf.amount || ''} ${bf.currency || ''}`.trim();
           const stLabel = bankPaymentStatusLabel(bf.status) || bf.status || '';
-          return `<div class="admin-ticket-ai-summary"><b>계좌이체</b>\nID: ${esc(bankReqId)} · ${esc(bf.productName || '')} · ${esc(amtTxt)} · ${esc(bf.depositorName || '')} · 지급계정 ${esc(bf.provisioningEmail || t.email || '')}${recvTxt ? ` · 접수 ${esc(recvTxt)}` : ''}${bf.depositAt ? ` · 과거입금일시 ${esc(bf.depositAt)}` : ''} · ${esc(stLabel)}
+          return `<div class="admin-ticket-ai-summary"><b>계좌이체</b>\nID: ${esc(bankReqId)} · ${esc(bf.productName || '')} · ${esc(amtTxt)} · ${esc(bf.depositorName || '')} · 지급계정 ${esc(bf.provisioningEmail || t.email || '')}${recvTxt ? ` · 접수 ${esc(recvTxt)}` : ''}${bf.depositAt ? ` · 과거입금일시 ${esc(bf.depositAt)}` : ''} · 결제 ${esc(stLabel)} · 상담 ${esc(t.status || 'open')}
           ${bankReqId ? `<div class="admin-ticket-reply-actions" style="margin-top:8px">
             <button type="button" class="secondary mini-btn" data-bt-ticket-act="confirm_deposit" data-bt-id="${esc(bankReqId)}">입금확인</button>
             <button type="button" class="primary mini-btn" data-bt-ticket-act="confirm_and_grant" data-bt-id="${esc(bankReqId)}">확인+지급</button>
             <button type="button" class="secondary mini-btn" data-bt-ticket-act="grant" data-bt-id="${esc(bankReqId)}">지급</button>
+            <button type="button" class="secondary mini-btn" data-bt-ticket-act="reprocess_grant" data-bt-id="${esc(bankReqId)}">재지급</button>
+            <button type="button" class="secondary mini-btn" data-bt-ticket-act="mark_unverifiable" data-bt-id="${esc(bankReqId)}">미확인</button>
+            <button type="button" class="secondary mini-btn danger-btn" data-bt-ticket-act="cancel" data-bt-id="${esc(bankReqId)}">신청취소</button>
+            <a class="secondary mini-btn" href="./admin.html?tab=bankTransfer&order=${encodeURIComponent(bankReqId)}">결제기록</a>
             <a class="secondary mini-btn" href="./admin.html?tab=bankTransfer">계좌이체 관리</a>
           </div>` : ''}</div>`;
         })()}
@@ -8968,6 +9132,9 @@ function renderAdminTicketTable(){
 }
 async function runAdminBankTicketAction(action, orderId){
   if(!action || !orderId) return;
+  if(action === 'cancel'){
+    if(!confirm('테스트/미입금 신청만 취소하세요.\n입금 확인·지급 완료 건은 취소할 수 없습니다(환불은 별도). 계속할까요?')) return;
+  }
   const memo = window.prompt('관리 메모 (선택) — 답변/종료와 별도 지급 작업입니다.', '') || '';
   try{
     await callFunctionJson('manageBankTransferAdmin', { action, orderId, requestId: orderId, memo });
@@ -9027,13 +9194,26 @@ async function deleteAdminTicketsByIds(ids){
   if(!isAdminUser) return alert(tr('no_permission'));
   const list = [...new Set((ids||[]).filter(Boolean))];
   if(!list.length) return alert('삭제할 문의를 선택해 주세요.');
-  if(!confirm(`${list.length}건의 문의를 삭제할까요?`)) return;
+  if(!confirm(`${list.length}건의 문의를 삭제할까요?\n계좌이체 입금 문의는 하드 삭제하지 않고 종료(결제 기록 유지)로 처리됩니다.`)) return;
   try{
-    const {doc, deleteDoc}=firestoreApi;
+    const {doc, deleteDoc, getDoc}=firestoreApi;
+    let purged = 0;
+    let softClosed = 0;
     for(const id of list){
-      await deleteDoc(doc(db,'supportTickets', id));
+      const snap = await getDoc(doc(db,'supportTickets', id));
+      const row = snap.exists() ? { id, ...snap.data() } : { id };
+      if(isBankTransferTicket(row)){
+        await callFunctionJsonFallback(['supportCloseTicket'], {
+          ticketId: id,
+          acknowledgeOpenPayment: true
+        });
+        softClosed += 1;
+      } else {
+        await deleteDoc(doc(db,'supportTickets', id));
+        purged += 1;
+      }
     }
-    adminFlash(`${list.length}건 삭제됨`);
+    adminFlash(`삭제 ${purged}건 · 계좌이체 종료 보존 ${softClosed}건`);
     const box=$('adminTicketList');
     if(box) box.dataset.openTicketId = '';
   }catch(e){ alert(e.message||e); }

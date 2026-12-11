@@ -27,6 +27,24 @@ const STATUS = {
   GRANT_FAILED: 'grant_failed'
 };
 
+/**
+ * Statuses that block a new same-user+product bank request.
+ * cancelled / completed never block repurchase.
+ * unverifiable / grant_failed stay blocked to prevent double-use of the same deposit.
+ */
+const BLOCKING_STATUSES = new Set([
+  STATUS.DEPOSIT_PENDING,
+  STATUS.DEPOSIT_CONFIRMED,
+  STATUS.UNVERIFIABLE,
+  STATUS.GRANT_FAILED
+]);
+
+/** User may cancel only unpaid pending (not confirmed / granted / unverifiable). */
+const USER_CANCELLABLE_STATUSES = new Set([STATUS.DEPOSIT_PENDING]);
+
+/** Admin may cancel test/no-deposit apps — not after confirm/complete/grant. */
+const ADMIN_CANCELLABLE_STATUSES = new Set([STATUS.DEPOSIT_PENDING, STATUS.UNVERIFIABLE]);
+
 /** User/admin-facing KO labels for bank payment status (not support reply status). */
 const PAYMENT_STATUS_LABEL_KO = Object.freeze({
   deposit_pending: '입금 확인 대기',
@@ -36,6 +54,19 @@ const PAYMENT_STATUS_LABEL_KO = Object.freeze({
   unverifiable: '입금 확인 필요',
   cancelled: '신청 취소'
 });
+
+function isBlockingBankStatus(status) {
+  return BLOCKING_STATUSES.has(String(status || '').toLowerCase());
+}
+
+function orderLooksGranted(order) {
+  if (!order) return false;
+  return (
+    order.licenseIssued === true ||
+    order.creditsGranted === true ||
+    String(order.status || '') === STATUS.COMPLETED
+  );
+}
 
 function paymentStatusLabelKo(status) {
   const key = String(status || '').trim().toLowerCase();
@@ -114,6 +145,7 @@ async function syncTicketBankPaymentStatus(db, ticketId, status, extra) {
   if (!id || !status) return;
   const patch = {
     'bankTransferFields.status': status,
+    bankPaymentStatus: status,
     updatedAt: admin.firestore.FieldValue.serverTimestamp()
   };
   if (extra && typeof extra === 'object') {
@@ -122,10 +154,133 @@ async function syncTicketBankPaymentStatus(db, ticketId, status, extra) {
       patch[`bankTransferFields.${key}`] = value;
     }
   }
+  // Keep reply/conversation status separate from payment status labels in UX.
+  if (status === STATUS.CANCELLED || status === STATUS.COMPLETED) {
+    patch.status = 'closed';
+    patch.conversationMode = 'closed';
+  }
   try {
     await db.collection('supportTickets').doc(id).update(patch);
   } catch (_) {
-    /* ignore missing ticket */
+    /* ignore missing ticket — orphan order may outlive ticket */
+  }
+}
+
+async function updateDedupStatus(db, order) {
+  const uid = String((order && order.uid) || '');
+  const clientRequestId = String((order && order.clientRequestId) || '').trim();
+  if (!uid || !clientRequestId) return;
+  const status = String((order && order.status) || STATUS.CANCELLED);
+  try {
+    await db
+      .collection('bankTransferDedup')
+      .doc(`${uid}_${clientRequestId}`.slice(0, 700))
+      .set(
+        {
+          status,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp()
+        },
+        { merge: true }
+      );
+  } catch (_) {
+    /* ignore */
+  }
+}
+
+/**
+ * Transactional cancel — shared by user cancel, admin cancel, and ticket-close cancel.
+ * Concurrent confirm/grant wins or loses atomically; never double-grants via cancel path.
+ */
+async function cancelBankTransferOrder(db, orderId, {
+  actorUid,
+  role = 'user',
+  memo = '',
+  source = 'cancel'
+} = {}) {
+  const id = String(orderId || '').trim();
+  if (!id) throw httpError(400, 'requestId가 필요합니다.', 'REQUEST_ID_REQUIRED');
+  const isAdmin = role === 'admin';
+
+  const result = await db.runTransaction(async (tx) => {
+    const orderRef = db.collection('orders').doc(id);
+    const snap = await tx.get(orderRef);
+    if (!snap.exists) throw httpError(404, '계좌이체 신청을 찾을 수 없습니다.', 'NOT_FOUND');
+    const order = snap.data() || {};
+    if (String(order.paymentMethod || '') !== 'bank_transfer') {
+      throw httpError(400, '계좌이체 주문이 아닙니다.', 'NOT_BANK_TRANSFER');
+    }
+    if (!isAdmin && String(order.uid || '') !== String(actorUid || '')) {
+      throw httpError(403, '본인 신청만 취소할 수 있습니다.', 'FORBIDDEN');
+    }
+    if (orderLooksGranted(order)) {
+      throw httpError(409, '이미 지급된 건은 취소할 수 없습니다.', 'ALREADY_GRANTED');
+    }
+    const status = String(order.status || '');
+    if (status === STATUS.CANCELLED) {
+      return { ok: true, alreadyCancelled: true, orderId: id, status: STATUS.CANCELLED, order };
+    }
+    const allowed = isAdmin ? ADMIN_CANCELLABLE_STATUSES : USER_CANCELLABLE_STATUSES;
+    if (!allowed.has(status)) {
+      throw httpError(
+        409,
+        isAdmin
+          ? '입금 확인·지급 완료(또는 지급 오류) 건은 여기서 취소하지 않습니다. 환불은 별도 정책입니다.'
+          : '입금 확인 대기 상태가 아니면 취소할 수 없습니다. 이미 입금하셨다면 고객지원 답변을 기다려 주세요.',
+        'CANCEL_NOT_ALLOWED'
+      );
+    }
+    const now = admin.firestore.FieldValue.serverTimestamp();
+    tx.set(
+      orderRef,
+      {
+        status: STATUS.CANCELLED,
+        verificationStatus: 'cancelled',
+        adminMemo: memo || order.adminMemo || '',
+        cancelledAt: now,
+        cancelledBy: actorUid || '',
+        cancelledRole: isAdmin ? 'admin' : 'user',
+        cancelSource: source,
+        updatedAt: now
+      },
+      { merge: true }
+    );
+    return {
+      ok: true,
+      orderId: id,
+      status: STATUS.CANCELLED,
+      order: Object.assign({}, order, { status: STATUS.CANCELLED })
+    };
+  });
+
+  const order = result.order || {};
+  await syncTicketBankPaymentStatus(db, order.supportTicketId, STATUS.CANCELLED, {
+    requestId: id
+  });
+  await updateDedupStatus(db, Object.assign({}, order, { status: STATUS.CANCELLED }));
+  return { ok: true, orderId: id, status: STATUS.CANCELLED, alreadyCancelled: !!result.alreadyCancelled };
+}
+
+async function findOpenBankOrderForProduct(db, uid, productId) {
+  const pendingSnap = await db.collection('orders').where('uid', '==', uid).limit(40).get();
+  const pid = normalizeProductId(productId);
+  for (const d of pendingSnap.docs) {
+    const row = d.data() || {};
+    if (String(row.paymentMethod || '') !== 'bank_transfer') continue;
+    if (normalizeProductId(row.productId) !== pid) continue;
+    if (!isBlockingBankStatus(row.status)) continue;
+    return { id: d.id, ...row };
+  }
+  return null;
+}
+
+async function ticketExistsForOrder(db, order) {
+  const ticketId = String((order && order.supportTicketId) || '').trim();
+  if (!ticketId) return { ticketId: '', exists: false };
+  try {
+    const snap = await db.collection('supportTickets').doc(ticketId).get();
+    return { ticketId, exists: snap.exists };
+  } catch (_) {
+    return { ticketId, exists: false };
   }
 }
 
@@ -469,49 +624,56 @@ async function createBankTransferRequest(db, user, body, { loadRegionCharge }) {
   }
   assertProductAllowedBySettings(settings, charged);
 
-  // Dedup by clientRequestId (single-doc lookup — no composite index)
+  // Dedup by clientRequestId (single-doc lookup — no composite index).
+  // Cancelled/completed keys must NOT block a new buy — allow overwrite below.
   if (clientRequestId) {
     const dedupRef = db.collection('bankTransferDedup').doc(`${user.uid}_${clientRequestId}`.slice(0, 700));
     const dedupSnap = await dedupRef.get();
     if (dedupSnap.exists) {
       const prev = dedupSnap.data() || {};
-      const status = prev.status || STATUS.DEPOSIT_PENDING;
-      return {
-        ok: true,
-        alreadyExists: true,
-        requestId: prev.orderId || '',
-        orderId: prev.orderId || '',
-        ticketId: prev.ticketId || '',
-        status,
-        statusLabel: paymentStatusLabelKo(status),
-        productId: charged.productId,
-        productName: charged.productName,
-        amount: charged.amount,
-        currency: charged.currency,
-        provisioningEmail: String(user.email || '').trim(),
-        grantKind: charged.grantKind,
-        creditAmount: charged.grantKind === 'credit' ? charged.creditAmount : 0,
-        durationDays: charged.durationDays || 0
-      };
+      const status = String(prev.status || STATUS.DEPOSIT_PENDING);
+      if (isBlockingBankStatus(status)) {
+        return {
+          ok: true,
+          alreadyExists: true,
+          requestId: prev.orderId || '',
+          orderId: prev.orderId || '',
+          ticketId: prev.ticketId || '',
+          status,
+          statusLabel: paymentStatusLabelKo(status),
+          canUserCancel: status === STATUS.DEPOSIT_PENDING,
+          productId: charged.productId,
+          productName: charged.productName,
+          amount: charged.amount,
+          currency: charged.currency,
+          provisioningEmail: String(user.email || '').trim(),
+          grantKind: charged.grantKind,
+          creditAmount: charged.grantKind === 'credit' ? charged.creditAmount : 0,
+          durationDays: charged.durationDays || 0
+        };
+      }
+      // cancelled / completed → fall through and create a new request (new order id).
     }
   }
 
-  // Soft dedup: same user+product pending open request (uid equality only — no composite index)
-  const pendingSnap = await db.collection('orders').where('uid', '==', user.uid).limit(40).get();
-  const openPending = pendingSnap.docs.find((d) => {
-    const row = d.data() || {};
-    return (
-      String(row.paymentMethod || '') === 'bank_transfer' &&
-      normalizeProductId(row.productId) === charged.productId &&
-      (row.status === STATUS.DEPOSIT_PENDING || row.status === STATUS.DEPOSIT_CONFIRMED)
-    );
-  });
+  // Soft dedup: same user+product in-flight (not cancelled/completed).
+  const openPending = await findOpenBankOrderForProduct(db, user.uid, charged.productId);
   if (openPending) {
-    throw httpError(
+    const ticketMeta = await ticketExistsForOrder(db, openPending);
+    const st = String(openPending.status || STATUS.DEPOSIT_PENDING);
+    const err = httpError(
       409,
       '이미 처리 중인 계좌이체 신청이 있습니다. 중복 신청하지 말고 기존 신청·문의를 확인해 주세요.',
       'DUPLICATE_PENDING'
     );
+    err.orderId = openPending.id;
+    err.requestId = openPending.id;
+    err.ticketId = ticketMeta.ticketId || openPending.supportTicketId || '';
+    err.ticketExists = ticketMeta.exists;
+    err.paymentStatus = st;
+    err.canUserCancel = st === STATUS.DEPOSIT_PENDING;
+    err.statusLabel = paymentStatusLabelKo(st);
+    throw err;
   }
 
   const orderRef = db.collection('orders').doc();
@@ -1155,11 +1317,15 @@ async function adminAct(db, body, adminUid, { loadRegionCharge }) {
     return { rows: rows.slice(0, 100) };
   }
 
+  if (action === 'list_orphans') {
+    return listOrphanBankOrders(db);
+  }
+
   if (!orderId) throw httpError(400, 'requestId가 필요합니다.', 'REQUEST_ID_REQUIRED');
   const orderRef = db.collection('orders').doc(orderId);
   const snap = await orderRef.get();
   if (!snap.exists) throw httpError(404, '계좌이체 신청을 찾을 수 없습니다.', 'NOT_FOUND');
-  const order = snap.data() || {};
+  let order = snap.data() || {};
   if (String(order.paymentMethod || '') !== 'bank_transfer') {
     throw httpError(400, '계좌이체 주문이 아닙니다.', 'NOT_BANK_TRANSFER');
   }
@@ -1168,27 +1334,39 @@ async function adminAct(db, body, adminUid, { loadRegionCharge }) {
   const now = admin.firestore.FieldValue.serverTimestamp();
 
   if (action === 'confirm_deposit' || action === 'confirm_and_grant') {
-    if (
-      order.status === STATUS.COMPLETED &&
-      (order.licenseIssued === true || order.creditsGranted === true)
-    ) {
-      return { ok: true, alreadyCompleted: true, orderId, status: order.status };
+    // Transactional guard vs concurrent user/admin cancel.
+    const confirmTx = await db.runTransaction(async (tx) => {
+      const freshSnap = await tx.get(orderRef);
+      if (!freshSnap.exists) throw httpError(404, '계좌이체 신청을 찾을 수 없습니다.', 'NOT_FOUND');
+      const fresh = freshSnap.data() || {};
+      if (
+        fresh.status === STATUS.COMPLETED &&
+        (fresh.licenseIssued === true || fresh.creditsGranted === true)
+      ) {
+        return { alreadyCompleted: true, order: fresh };
+      }
+      if (fresh.status === STATUS.CANCELLED) {
+        throw httpError(409, '취소된 신청은 입금 확인할 수 없습니다.', 'CANCELLED');
+      }
+      tx.set(
+        orderRef,
+        {
+          status: STATUS.DEPOSIT_CONFIRMED,
+          verificationStatus: 'deposit_confirmed',
+          depositConfirmedAt: now,
+          depositConfirmedBy: adminUid,
+          adminMemo: memo || fresh.adminMemo || '',
+          updatedAt: now
+        },
+        { merge: true }
+      );
+      return { alreadyCompleted: false, order: Object.assign({}, fresh, { status: STATUS.DEPOSIT_CONFIRMED }) };
+    });
+    if (confirmTx.alreadyCompleted) {
+      return { ok: true, alreadyCompleted: true, orderId, status: confirmTx.order.status };
     }
-    if (order.status === STATUS.CANCELLED) {
-      throw httpError(409, '취소된 신청은 입금 확인할 수 없습니다.', 'CANCELLED');
-    }
+    order = confirmTx.order;
     const isCreditOrder = catalogEngine.isCreditProductId(normalizeProductId(order.productId));
-    await orderRef.set(
-      {
-        status: STATUS.DEPOSIT_CONFIRMED,
-        verificationStatus: 'deposit_confirmed',
-        depositConfirmedAt: now,
-        depositConfirmedBy: adminUid,
-        adminMemo: memo || order.adminMemo || '',
-        updatedAt: now
-      },
-      { merge: true }
-    );
     try {
       await userNotify.writeUserNotification(
         db,
@@ -1274,24 +1452,12 @@ async function adminAct(db, body, adminUid, { loadRegionCharge }) {
   }
 
   if (action === 'cancel') {
-    if (order.licenseIssued === true || order.creditsGranted === true || order.status === STATUS.COMPLETED) {
-      throw httpError(409, '이미 지급된 건은 취소할 수 없습니다.', 'ALREADY_GRANTED');
-    }
-    await orderRef.set(
-      {
-        status: STATUS.CANCELLED,
-        verificationStatus: 'cancelled',
-        adminMemo: memo || order.adminMemo || '',
-        cancelledAt: now,
-        cancelledBy: adminUid,
-        updatedAt: now
-      },
-      { merge: true }
-    );
-    await syncTicketBankPaymentStatus(db, order.supportTicketId, STATUS.CANCELLED, {
-      requestId: orderId
+    return cancelBankTransferOrder(db, orderId, {
+      actorUid: adminUid,
+      role: 'admin',
+      memo,
+      source: 'admin_act'
     });
-    return { ok: true, orderId, status: STATUS.CANCELLED };
   }
 
   if (action === 'set_memo') {
@@ -1299,7 +1465,178 @@ async function adminAct(db, body, adminUid, { loadRegionCharge }) {
     return { ok: true, orderId };
   }
 
+  if (action === 'restore_ticket') {
+    return restoreTicketFromBankOrder(db, orderId, adminUid);
+  }
+
+  if (action === 'inspect_order') {
+    const ticketMeta = await ticketExistsForOrder(db, order);
+    return {
+      ok: true,
+      order: { id: orderId, ...order },
+      ticketId: ticketMeta.ticketId || order.supportTicketId || '',
+      ticketExists: ticketMeta.exists,
+      orphan: isBlockingBankStatus(order.status) && !ticketMeta.exists,
+      canAdminCancel: ADMIN_CANCELLABLE_STATUSES.has(String(order.status || '')),
+      statusLabel: paymentStatusLabelKo(order.status)
+    };
+  }
+
   throw httpError(400, '알 수 없는 작업입니다.', 'UNKNOWN_ACTION');
+}
+
+/** Open bank orders whose linked ticket doc is missing — inspect only, never auto-cancel. */
+async function listOrphanBankOrders(db) {
+  let rows = [];
+  try {
+    const snap = await db.collection('orders').where('paymentMethod', '==', 'bank_transfer').limit(200).get();
+    rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  } catch (_) {
+    const snap = await db.collection('orders').orderBy('createdAt', 'desc').limit(200).get();
+    rows = snap.docs
+      .map((d) => ({ id: d.id, ...d.data() }))
+      .filter((r) => String(r.paymentMethod || '') === 'bank_transfer');
+  }
+  const orphans = [];
+  for (const r of rows) {
+    if (!isBlockingBankStatus(r.status)) continue;
+    const ticketMeta = await ticketExistsForOrder(db, r);
+    if (ticketMeta.exists) continue;
+    orphans.push({
+      orderId: r.id,
+      uid: r.uid || '',
+      email: r.email || '',
+      productId: r.productId || '',
+      productName: r.productName || '',
+      amount: r.amountSnapshot != null ? r.amountSnapshot : r.amount,
+      currency: r.currency || 'KRW',
+      status: r.status,
+      statusLabel: paymentStatusLabelKo(r.status),
+      supportTicketId: r.supportTicketId || '',
+      ticketExists: false,
+      depositorName: r.depositorName || (r.bankTransfer && r.bankTransfer.depositorName) || '',
+      canAdminCancel: ADMIN_CANCELLABLE_STATUSES.has(String(r.status || '')),
+      canRestoreTicket: true
+    });
+  }
+  return { ok: true, orphans, count: orphans.length };
+}
+
+/**
+ * Optional safe restore: recreate a support ticket from order snapshot when ticket was purged.
+ * Does not change payment status or grant.
+ */
+async function restoreTicketFromBankOrder(db, orderId, adminUid) {
+  const id = String(orderId || '').trim();
+  const orderRef = db.collection('orders').doc(id);
+  const snap = await orderRef.get();
+  if (!snap.exists) throw httpError(404, '계좌이체 신청을 찾을 수 없습니다.', 'NOT_FOUND');
+  const order = snap.data() || {};
+  if (String(order.paymentMethod || '') !== 'bank_transfer') {
+    throw httpError(400, '계좌이체 주문이 아닙니다.', 'NOT_BANK_TRANSFER');
+  }
+  const existingTicketId = String(order.supportTicketId || '').trim();
+  if (existingTicketId) {
+    const tSnap = await db.collection('supportTickets').doc(existingTicketId).get();
+    if (tSnap.exists) {
+      return {
+        ok: true,
+        alreadyExists: true,
+        ticketId: existingTicketId,
+        orderId: id,
+        status: order.status
+      };
+    }
+  }
+
+  const now = admin.firestore.FieldValue.serverTimestamp();
+  const receivedAtMs =
+    Number(order.bankTransfer && order.bankTransfer.receivedAtMs) ||
+    (order.receivedAt && order.receivedAt.toMillis ? order.receivedAt.toMillis() : Date.now());
+  const accountSnapshot = order.accountSnapshot || (order.bankTransfer
+    ? {
+        bankName: order.bankTransfer.bankName,
+        accountNumber: order.bankTransfer.accountNumber,
+        accountHolder: order.bankTransfer.accountHolder
+      }
+    : {});
+  const depositorName = order.depositorName || (order.bankTransfer && order.bankTransfer.depositorName) || '';
+  const provisioningEmail = order.provisioningEmail || order.email || '';
+  const bankTransferFields = {
+    requestId: id,
+    account: accountSnapshot,
+    productId: order.productId,
+    productName: order.productName,
+    amount: order.amountSnapshot != null ? order.amountSnapshot : order.amount,
+    currency: order.currencySnapshot || order.currency || 'KRW',
+    creditAmount: order.creditAmountSnapshot != null ? order.creditAmountSnapshot : order.creditAmount || 0,
+    durationDays: order.durationDaysSnapshot != null ? order.durationDaysSnapshot : order.durationDays || 0,
+    productType: order.productType || '',
+    grantKind: order.grantKind || '',
+    depositorName,
+    provisioningEmail,
+    receivedAt: receivedAtMs,
+    submittedAt: receivedAtMs,
+    status: order.status || STATUS.DEPOSIT_PENDING,
+    restoredFromOrder: true,
+    restoredAtMs: Date.now()
+  };
+  if (order.depositAt) bankTransferFields.depositAt = order.depositAt;
+
+  const title = `계좌이체 입금 확인 · ${order.productName || order.productId || '상품'}`;
+  const content = buildBankTransferUserTicketContent({
+    productName: order.productName,
+    amount: bankTransferFields.amount,
+    depositorName,
+    provisioningEmail,
+    receivedAt: receivedAtMs,
+    depositAt: order.depositAt || ''
+  });
+  const listPreview = buildBankTransferListPreview({
+    amount: bankTransferFields.amount,
+    depositorName
+  });
+
+  const ticketRef = db.collection('supportTickets').doc();
+  await ticketRef.set({
+    uid: order.uid,
+    email: provisioningEmail,
+    displayName: order.displayName || '',
+    category: 'bank_transfer',
+    ticketType: 'bank_transfer_deposit',
+    appVersion: '',
+    os: '',
+    title,
+    content,
+    status: isBlockingBankStatus(order.status) ? 'open' : 'closed',
+    private: true,
+    attachments: [],
+    channel: 'official',
+    conversationMode: isBlockingBankStatus(order.status) ? 'waiting_human' : 'closed',
+    linkedBankTransferRequestId: id,
+    bankTransferRequestId: id,
+    bankTransferFields,
+    bankPaymentStatus: order.status || STATUS.DEPOSIT_PENDING,
+    lastMessage: listPreview || content.slice(0, 120),
+    lastMessageAt: now,
+    lastSender: 'user',
+    adminRead: false,
+    adminNotified: false,
+    restoredFromOrderId: id,
+    restoredBy: adminUid || '',
+    createdAt: now,
+    updatedAt: now
+  });
+  await orderRef.set(
+    {
+      supportTicketId: ticketRef.id,
+      ticketRestoredAt: now,
+      ticketRestoredBy: adminUid || '',
+      updatedAt: now
+    },
+    { merge: true }
+  );
+  return { ok: true, restored: true, ticketId: ticketRef.id, orderId: id, status: order.status };
 }
 
 function createHandlers({ cors, requireUser, requireAdmin, loadRegionCharge }) {
@@ -1329,7 +1666,53 @@ function createHandlers({ cors, requireUser, requireAdmin, loadRegionCharge }) {
       return res.status(err.status || 500).json({
         ok: false,
         code: err.code || '',
-        message: err.message || '계좌이체 신청에 실패했습니다.'
+        message: err.message || '계좌이체 신청에 실패했습니다.',
+        orderId: err.orderId || '',
+        requestId: err.requestId || err.orderId || '',
+        ticketId: err.ticketId || '',
+        ticketExists: err.ticketExists,
+        paymentStatus: err.paymentStatus || '',
+        canUserCancel: err.canUserCancel === true,
+        statusLabel: err.statusLabel || ''
+      });
+    }
+  }
+
+  async function cancelBankTransferRequestHttp(req, res) {
+    if (cors(req, res)) return;
+    if (req.method !== 'POST') return res.status(405).json({ ok: false, message: 'POST only' });
+    try {
+      const user = await requireUser(req);
+      const db = admin.firestore();
+      const body = req.body || {};
+      let orderId = String(body.orderId || body.requestId || '').trim();
+      const ticketId = String(body.ticketId || '').trim();
+      if (!orderId && ticketId) {
+        const tSnap = await db.collection('supportTickets').doc(ticketId).get();
+        if (!tSnap.exists) throw httpError(404, '문의를 찾을 수 없습니다.', 'TICKET_NOT_FOUND');
+        const t = tSnap.data() || {};
+        if (String(t.uid || '') !== user.uid) throw httpError(403, 'Forbidden', 'FORBIDDEN');
+        orderId = String(
+          (t.bankTransferFields && t.bankTransferFields.requestId) ||
+            t.bankTransferRequestId ||
+            t.linkedBankTransferRequestId ||
+            ''
+        ).trim();
+      }
+      if (!orderId) throw httpError(400, 'requestId가 필요합니다.', 'REQUEST_ID_REQUIRED');
+      const out = await cancelBankTransferOrder(db, orderId, {
+        actorUid: user.uid,
+        role: 'user',
+        memo: String(body.memo || '').trim().slice(0, 200),
+        source: 'user_cancel'
+      });
+      return res.json(out);
+    } catch (err) {
+      return res.status(err.status || 500).json({
+        ok: false,
+        code: err.code || '',
+        message: err.message || '구매 신청 취소에 실패했습니다.',
+        paymentStatus: err.paymentStatus || ''
       });
     }
   }
@@ -1354,6 +1737,7 @@ function createHandlers({ cors, requireUser, requireAdmin, loadRegionCharge }) {
   return {
     getBankTransferPublicConfig,
     createBankTransferRequest: createBankTransferRequestHttp,
+    cancelBankTransferRequest: cancelBankTransferRequestHttp,
     manageBankTransferAdmin
   };
 }
@@ -1362,6 +1746,9 @@ module.exports = {
   SETTINGS_COL,
   SETTINGS_DOC,
   STATUS,
+  BLOCKING_STATUSES,
+  USER_CANCELLABLE_STATUSES,
+  ADMIN_CANCELLABLE_STATUSES,
   PAYMENT_STATUS_LABEL_KO,
   ALLOW_MODES,
   DEFAULT_SETTINGS,
@@ -1372,12 +1759,16 @@ module.exports = {
   loadSettings,
   saveSettings,
   createBankTransferRequest,
+  cancelBankTransferOrder,
   grantFromBankOrder,
   grantCreditFromBankOrder,
   assertProductAllowedBySettings,
   resolveGrantKind,
   isBankEligibleProductId,
+  isBlockingBankStatus,
   listCatalogProductsForBank,
+  listOrphanBankOrders,
+  restoreTicketFromBankOrder,
   adminAct,
   createHandlers,
   paymentStatusLabelKo,

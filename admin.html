@@ -988,6 +988,16 @@
                 </div>
                 <div id="adminBankTransferList" class="admin-table-wrap"><p class="muted small">불러오는 중...</p></div>
               </section>
+              <section class="admin-push-card">
+                <div class="admin-section-head" style="margin-bottom:8px">
+                  <div>
+                    <h4>고아 미결 신청 <span id="adminBankTransferOrphanCount" class="muted small"></span></h4>
+                    <p class="muted small">문의 티켓이 없는데 입금대기·확인·미확인·지급오류인 주문입니다. 자동 취소/삭제하지 않습니다. 미입금만 취소하고, 실입금은 지급·문의복구로 처리하세요.</p>
+                  </div>
+                  <button type="button" class="secondary mini-btn" id="adminBankTransferOrphanReloadBtn">고아 조회</button>
+                </div>
+                <div id="adminBankTransferOrphans" class="admin-table-wrap"><p class="muted small">불러오는 중...</p></div>
+              </section>
             </section>
 
             <section class="admin-content-section" id="adminContentSection" hidden>
@@ -1135,12 +1145,12 @@
   <script>window.MIDIAI_BASE_PATH='./';</script>
   <script src="./assets/js/admin-nav.js?v=bank-display-1"></script>
   <script type="module" src="./assets/js/config.js?v=admin-access-1"></script>
-  <script type="module" src="./assets/js/app.js?v=bank-display-1"></script>
+  <script type="module" src="./assets/js/app.js?v=bank-sync-1"></script>
   <script type="module" src="./assets/js/pricing-admin.js?v=purchase-license-orchestra-1"></script>
-  <script type="module" src="./assets/js/admin-console.js?v=bank-display-1"></script>
+  <script type="module" src="./assets/js/admin-console.js?v=bank-sync-1"></script>
   <script type="module" src="./assets/js/admin-welcome-benefit.js?v=welcome-ui-5"></script>
   <script type="module" src="./assets/js/admin-push.js?v=push-1"></script>
   <script type="module" src="./assets/js/admin-settlement.js?v=settlement-1"></script>
-  <script type="module" src="./assets/js/admin-bank-transfer.js?v=bank-display-1"></script>
+  <script type="module" src="./assets/js/admin-bank-transfer.js?v=bank-sync-1"></script>
 </body>
 </html>

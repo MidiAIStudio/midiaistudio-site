@@ -2611,6 +2611,7 @@ const bankTransferHandlers = bankTransfer.createHandlers({
 });
 exports.getBankTransferPublicConfig = functions.https.onRequest(bankTransferHandlers.getBankTransferPublicConfig);
 exports.createBankTransferRequest = functions.https.onRequest(bankTransferHandlers.createBankTransferRequest);
+exports.cancelBankTransferRequest = functions.https.onRequest(bankTransferHandlers.cancelBankTransferRequest);
 exports.manageBankTransferAdmin = functions.https.onRequest(bankTransferHandlers.manageBankTransferAdmin);
 
 /**
