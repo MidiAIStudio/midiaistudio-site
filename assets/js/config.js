@@ -64,7 +64,8 @@ window.MIDIAI_CONFIG = {
     "adminCancelPortOnePayment",
     "submitAssistantEvaluation",
     "adminListAssistantEvaluations",
-    "adminExportAssistantEvaluations"
+    "adminExportAssistantEvaluations",
+    "adminUpdateAssistantEvaluation"
   ],
   functionsBaseFor(name) {
     const listed = Array.isArray(this.seoulFunctionNames) && this.seoulFunctionNames.indexOf(name) !== -1;

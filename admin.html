@@ -1093,30 +1093,81 @@
             </section>
 
             <section class="admin-assistant-eval-section" id="adminAssistantEvalSection" hidden>
-              <div class="admin-list-toolbar" style="gap:8px;flex-wrap:wrap">
-                <select id="assistantEvalVoteFilter" aria-label="평가 필터">
+              <div class="admin-list-toolbar" style="gap:8px;flex-wrap:wrap;align-items:center">
+                <select id="assistantEvalVoteFilter" aria-label="평가">
                   <option value="all">전체</option>
-                  <option value="up">좋아요</option>
-                  <option value="down">싫어요</option>
+                  <option value="up">긍정</option>
+                  <option value="down">부정</option>
                 </select>
+                <select id="assistantEvalEditorFilter" aria-label="편집기">
+                  <option value="">편집기 전체</option>
+                  <option value="일반 MIDI">일반 MIDI</option>
+                  <option value="두근두근타운">두근두근타운</option>
+                  <option value="마비노기 모바일">마비노기 모바일</option>
+                </select>
+                <select id="assistantEvalReasonFilter" aria-label="사유">
+                  <option value="">사유 전체</option>
+                  <option value="wrong_edit">잘못된 편집</option>
+                  <option value="incomplete">불완전한 작업</option>
+                  <option value="quality">음악적 품질 부족</option>
+                  <option value="damaged_original">원본 음악 훼손</option>
+                  <option value="misunderstood">요청 이해 부족</option>
+                  <option value="slow">느린 응답</option>
+                  <option value="crash">오류 및 작업 중단</option>
+                  <option value="other">기타</option>
+                </select>
+                <select id="assistantEvalTriageFilter" aria-label="처리">
+                  <option value="">처리 전체</option>
+                  <option value="open">미처리</option>
+                  <option value="analyzing">분석 중</option>
+                  <option value="planned">수정 예정</option>
+                  <option value="done">개선 완료</option>
+                </select>
+                <input id="assistantEvalModelFilter" type="search" placeholder="모델" style="min-width:120px">
+                <input id="assistantEvalVersionFilter" type="search" placeholder="버전" style="min-width:120px">
+                <input id="assistantEvalQuery" type="search" placeholder="사용자 의견 검색" style="min-width:160px">
+                <input id="assistantEvalFrom" type="date" aria-label="시작일">
+                <input id="assistantEvalTo" type="date" aria-label="종료일">
+                <label class="muted small" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" id="assistantEvalIncludeOps"> 테스트 평가 포함</label>
                 <button type="button" class="secondary mini-btn" id="assistantEvalReload">불러오기</button>
-                <button type="button" class="secondary mini-btn" id="assistantEvalExport">JSON 내보내기</button>
+                <button type="button" class="secondary mini-btn" id="assistantEvalExport">현재 필터 내보내기</button>
+                <button type="button" class="secondary mini-btn" id="assistantEvalExportAll">전체 내보내기</button>
+                <button type="button" class="secondary mini-btn" id="assistantEvalExportDown">부정만</button>
+                <button type="button" class="secondary mini-btn" id="assistantEvalExportOpen">미처리만</button>
+                <button type="button" class="secondary mini-btn" id="assistantEvalExportSelected">선택 내보내기</button>
                 <span id="assistantEvalMsg" class="muted small"></span>
               </div>
               <div class="cards" id="assistantEvalStats" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin:12px 0"></div>
-              <div id="assistantEvalReasonBox" class="muted small" style="margin-bottom:12px"></div>
-              <div id="assistantEvalModelBox" class="muted small" style="margin-bottom:12px"></div>
+              <div id="assistantEvalReasonBox" class="muted small" style="margin-bottom:8px"></div>
+              <div id="assistantEvalModelBox" class="muted small" style="margin-bottom:8px"></div>
+              <div id="assistantEvalVersionBox" class="muted small" style="margin-bottom:8px"></div>
+              <div id="assistantEvalEditorBox" class="muted small" style="margin-bottom:8px"></div>
+              <div id="assistantEvalOutcomeBox" class="muted small" style="margin-bottom:8px"></div>
+              <div id="assistantEvalTriageBox" class="muted small" style="margin-bottom:12px"></div>
               <div class="admin-table-wrap">
-                <table style="width:100%;border-collapse:collapse">
+                <table style="width:100%;border-collapse:collapse;font-size:13px">
                   <thead>
                     <tr>
-                      <th>시각</th><th>평가</th><th>결과</th><th>모델</th><th>버전</th><th>사유</th><th>상세</th>
+                      <th></th><th>일시</th><th>평가</th><th>편집기</th><th>유형</th><th>결과</th><th>모델</th><th>버전</th><th>사유</th><th>의견</th><th>처리</th><th>상세</th>
                     </tr>
                   </thead>
-                  <tbody id="assistantEvalTbody"><tr><td colspan="7" class="muted">불러오기 버튼을 눌러 주세요.</td></tr></tbody>
+                  <tbody id="assistantEvalTbody"><tr><td colspan="12" class="muted">불러오기 버튼을 눌러 주세요.</td></tr></tbody>
                 </table>
               </div>
-              <pre id="assistantEvalDetail" class="muted small" style="white-space:pre-wrap;max-height:280px;overflow:auto;margin-top:12px"></pre>
+              <div id="assistantEvalDetailPanel" hidden style="margin-top:16px;padding:12px;border:1px solid var(--line,#2a3542);border-radius:10px">
+                <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px">
+                  <select id="assistantEvalTriageEdit" aria-label="처리 상태">
+                    <option value="open">미처리</option>
+                    <option value="analyzing">분석 중</option>
+                    <option value="planned">수정 예정</option>
+                    <option value="done">개선 완료</option>
+                  </select>
+                  <input id="assistantEvalFixedEdit" type="text" placeholder="개선 반영 제품 버전" style="min-width:180px">
+                  <button type="button" class="mini-btn" id="assistantEvalSaveTriage">처리 저장</button>
+                </div>
+                <textarea id="assistantEvalMemoEdit" rows="3" placeholder="내부 처리 메모 (사용자에게 비공개)" style="width:100%;margin-bottom:8px"></textarea>
+                <pre id="assistantEvalDetail" class="muted small" style="white-space:pre-wrap;max-height:360px;overflow:auto;margin:0"></pre>
+              </div>
             </section>
 
             <section class="admin-tickets-section" id="adminTicketsSection" hidden>

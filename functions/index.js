@@ -2688,6 +2688,7 @@ const assistantEvalHandlers = require('./assistantEval').createHandlers({
 exports.submitAssistantEvaluation = dualRegionHttps(assistantEvalHandlers.submitAssistantEvaluation);
 exports.adminListAssistantEvaluations = dualRegionHttps(assistantEvalHandlers.adminListAssistantEvaluations);
 exports.adminExportAssistantEvaluations = dualRegionHttps(assistantEvalHandlers.adminExportAssistantEvaluations);
+exports.adminUpdateAssistantEvaluation = dualRegionHttps(assistantEvalHandlers.adminUpdateAssistantEvaluation);
 
 /**
  * Support chat AI reply + handoff summary.
