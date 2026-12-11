@@ -27,6 +27,108 @@ const STATUS = {
   GRANT_FAILED: 'grant_failed'
 };
 
+/** User/admin-facing KO labels for bank payment status (not support reply status). */
+const PAYMENT_STATUS_LABEL_KO = Object.freeze({
+  deposit_pending: '입금 확인 대기',
+  deposit_confirmed: '입금 확인 완료',
+  completed: '지급 완료',
+  grant_failed: '지급 처리 오류',
+  unverifiable: '입금 확인 필요',
+  cancelled: '신청 취소'
+});
+
+function paymentStatusLabelKo(status) {
+  const key = String(status || '').trim().toLowerCase();
+  return PAYMENT_STATUS_LABEL_KO[key] || '';
+}
+
+/** KST display for KO ticket body, e.g. 2026.12.11 오전 9:17 */
+function formatKstDateTime(ms) {
+  const d = new Date(Number(ms) || Date.now());
+  if (Number.isNaN(d.getTime())) return '';
+  try {
+    const parts = new Intl.DateTimeFormat('ko-KR', {
+      timeZone: 'Asia/Seoul',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true
+    }).formatToParts(d);
+    const get = (type) => {
+      const hit = parts.find((p) => p.type === type);
+      return hit ? hit.value : '';
+    };
+    return `${get('year')}.${get('month')}.${get('day')} ${get('dayPeriod')} ${get('hour')}:${get('minute')}`;
+  } catch (_) {
+    return d.toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' });
+  }
+}
+
+function formatKrwAmount(amount) {
+  const n = Number(amount);
+  if (!Number.isFinite(n)) return '';
+  return `${Math.round(n).toLocaleString('ko-KR')}원`;
+}
+
+/**
+ * User-visible ticket body only — no internal IDs, field names, status codes, or bank dump.
+ * Structured fields stay on bankTransferFields / order for systems.
+ */
+function buildBankTransferUserTicketContent(fields) {
+  const f = fields && typeof fields === 'object' ? fields : {};
+  const productName = String(f.productName || '').trim() || '상품';
+  const amountText = formatKrwAmount(f.amount);
+  const depositorName = String(f.depositorName || '').trim() || '-';
+  const email = String(f.provisioningEmail || '').trim() || '-';
+  const whenMs = Number(f.receivedAt || f.submittedAt || f.receivedAtMs || Date.now());
+  const whenText = formatKstDateTime(whenMs);
+  const lines = [
+    '계좌이체 입금 확인 요청입니다.',
+    `구매 상품: ${productName}`,
+    amountText ? `입금 금액: ${amountText}` : null,
+    `입금자명: ${depositorName}`,
+    `지급 계정: ${email}`,
+    whenText ? `신청 일시: ${whenText}` : null
+  ].filter(Boolean);
+  if (f.depositAt) {
+    lines.push(`입금 일시(신청자 기재·참고): ${String(f.depositAt).trim()}`);
+  }
+  return lines.join('\n');
+}
+
+function buildBankTransferListPreview(fields) {
+  const f = fields && typeof fields === 'object' ? fields : {};
+  const amountText = formatKrwAmount(f.amount);
+  const depositorName = String(f.depositorName || '').trim();
+  const bits = [];
+  if (amountText) bits.push(amountText);
+  if (depositorName) bits.push(`입금자명: ${depositorName}`);
+  return bits.join(' · ').slice(0, 120);
+}
+
+/** Patch nested bankTransferFields without wiping sibling keys (Firestore map replace). */
+async function syncTicketBankPaymentStatus(db, ticketId, status, extra) {
+  const id = String(ticketId || '').trim();
+  if (!id || !status) return;
+  const patch = {
+    'bankTransferFields.status': status,
+    updatedAt: admin.firestore.FieldValue.serverTimestamp()
+  };
+  if (extra && typeof extra === 'object') {
+    for (const [key, value] of Object.entries(extra)) {
+      if (value === undefined) continue;
+      patch[`bankTransferFields.${key}`] = value;
+    }
+  }
+  try {
+    await db.collection('supportTickets').doc(id).update(patch);
+  } catch (_) {
+    /* ignore missing ticket */
+  }
+}
+
 /** @deprecated Obsolete product-selection modes — ignored for eligibility. Kept for old-doc reads. */
 const ALLOW_MODES = Object.freeze(['all_selling', 'selected', 'disabled']);
 
@@ -373,13 +475,23 @@ async function createBankTransferRequest(db, user, body, { loadRegionCharge }) {
     const dedupSnap = await dedupRef.get();
     if (dedupSnap.exists) {
       const prev = dedupSnap.data() || {};
+      const status = prev.status || STATUS.DEPOSIT_PENDING;
       return {
         ok: true,
         alreadyExists: true,
         requestId: prev.orderId || '',
         orderId: prev.orderId || '',
         ticketId: prev.ticketId || '',
-        status: prev.status || STATUS.DEPOSIT_PENDING
+        status,
+        statusLabel: paymentStatusLabelKo(status),
+        productId: charged.productId,
+        productName: charged.productName,
+        amount: charged.amount,
+        currency: charged.currency,
+        provisioningEmail: String(user.email || '').trim(),
+        grantKind: charged.grantKind,
+        creditAmount: charged.grantKind === 'credit' ? charged.creditAmount : 0,
+        durationDays: charged.durationDays || 0
       };
     }
   }
@@ -414,23 +526,19 @@ async function createBankTransferRequest(db, user, body, { loadRegionCharge }) {
 
   const ticketRef = db.collection('supportTickets').doc();
   const title = `계좌이체 입금 확인 · ${charged.productName}`;
-  const contentLines = [
-    '계좌이체 입금 확인 요청입니다.',
-    '',
-    `신청 ID: ${orderRef.id}`,
-    `상품: ${charged.productName} (${charged.productId})`,
-    `금액: ${charged.amount.toLocaleString('ko-KR')} ${charged.currency}`,
-    `입금 계좌: ${accountSnapshot.bankName} ${accountSnapshot.accountNumber} (${accountSnapshot.accountHolder})`,
-    `입금자명: ${depositorName}`,
-    `지급 계정: ${provisioningEmail || '(없음)'}`,
-    `신청 접수(receivedAt): ${new Date(receivedAtMs).toISOString()}`,
-    `상태: ${STATUS.DEPOSIT_PENDING}`
-  ];
-  // Preserve optional legacy user-entered depositAt on old clients — never label receivedAt as deposit time.
-  if (depositAtRaw) {
-    contentLines.splice(contentLines.length - 1, 0, `입금 일시(신청자 기재·참고): ${depositAtRaw}`);
-  }
-  const content = contentLines.join('\n');
+  // User-visible body only — internal IDs/status codes live on bankTransferFields + order.
+  const content = buildBankTransferUserTicketContent({
+    productName: charged.productName,
+    amount: charged.amount,
+    depositorName,
+    provisioningEmail: provisioningEmail || '',
+    receivedAt: receivedAtMs,
+    depositAt: depositAtRaw || ''
+  });
+  const listPreview = buildBankTransferListPreview({
+    amount: charged.amount,
+    depositorName
+  });
 
   const batch = db.batch();
   const grantKind = charged.grantKind;
@@ -547,7 +655,7 @@ async function createBankTransferRequest(db, user, body, { loadRegionCharge }) {
     linkedBankTransferRequestId: orderRef.id,
     bankTransferRequestId: orderRef.id,
     bankTransferFields,
-    lastMessage: content.slice(0, 120),
+    lastMessage: listPreview || content.slice(0, 120),
     lastMessageAt: now,
     lastSender: 'user',
     adminRead: false,
@@ -589,17 +697,24 @@ async function createBankTransferRequest(db, user, body, { loadRegionCharge }) {
   }
 
   // Admin FCM via existing inquiry path (ticket create waiting_human) — avoid duplicate payment notify here.
+  // requestId/orderId/ticketId/productId are for FE linking only — success UI must not display them.
   return {
     ok: true,
     requestId: orderRef.id,
     orderId: orderRef.id,
     ticketId: ticketRef.id,
     status: STATUS.DEPOSIT_PENDING,
+    statusLabel: paymentStatusLabelKo(STATUS.DEPOSIT_PENDING),
     amount: charged.amount,
     currency: charged.currency,
     account: accountSnapshot,
     productId: charged.productId,
-    productName: charged.productName
+    productName: charged.productName,
+    depositorName,
+    provisioningEmail,
+    grantKind,
+    creditAmount: isCredit ? charged.creditAmount : 0,
+    durationDays: charged.durationDays || 0
   };
 }
 
@@ -680,6 +795,7 @@ async function grantCreditFromBankOrder(db, orderId, orderData, adminUid, { repr
         }
       );
     } catch (_) { /* ignore */ }
+    await syncTicketBankPaymentStatus(db, orderData.supportTicketId, STATUS.GRANT_FAILED);
     throw Object.assign(err, { status: err.status || 500, code: err.code || 'GRANT_FAILED' });
   }
 
@@ -732,25 +848,10 @@ async function grantCreditFromBankOrder(db, orderId, orderData, adminUid, { repr
     }
   }
 
-  if (orderData.supportTicketId) {
-    try {
-      await db
-        .collection('supportTickets')
-        .doc(orderData.supportTicketId)
-        .set(
-          {
-            bankTransferFields: {
-              ...(orderData.bankTransferFields || {}),
-              status: STATUS.COMPLETED,
-              requestId: orderId,
-              creditAmount
-            },
-            updatedAt: admin.firestore.FieldValue.serverTimestamp()
-          },
-          { merge: true }
-        );
-    } catch (_) { /* ignore */ }
-  }
+  await syncTicketBankPaymentStatus(db, orderData.supportTicketId, STATUS.COMPLETED, {
+    requestId: orderId,
+    creditAmount
+  });
 
   return {
     ok: true,
@@ -972,6 +1073,7 @@ async function grantFromBankOrder(db, orderId, orderData, adminUid, { reprocess 
         }
       );
     } catch (_) { /* ignore */ }
+    await syncTicketBankPaymentStatus(db, orderData.supportTicketId, STATUS.GRANT_FAILED);
     throw Object.assign(err, { status: err.status || 500, code: err.code || 'GRANT_FAILED' });
   }
 
@@ -992,25 +1094,13 @@ async function grantFromBankOrder(db, orderId, orderData, adminUid, { reprocess 
     }
   }
 
-  // Sync linked ticket status fields (ticket status edit alone never grants)
-  if (orderData.supportTicketId) {
-    try {
-      await db
-        .collection('supportTickets')
-        .doc(orderData.supportTicketId)
-        .set(
-          {
-            bankTransferFields: {
-              ...(orderData.bankTransferFields || {}),
-              status: issued || orderData.licenseIssued ? STATUS.COMPLETED : STATUS.GRANT_FAILED,
-              requestId: orderId
-            },
-            updatedAt: admin.firestore.FieldValue.serverTimestamp()
-          },
-          { merge: true }
-        );
-    } catch (_) { /* ignore */ }
-  }
+  // Sync linked ticket payment status (ticket reply/close alone never grants)
+  await syncTicketBankPaymentStatus(
+    db,
+    orderData.supportTicketId,
+    issued || orderData.licenseIssued ? STATUS.COMPLETED : STATUS.GRANT_FAILED,
+    { requestId: orderId }
+  );
 
   return { ok: true, issued, alreadyGranted: !issued, orderId, status: STATUS.COMPLETED, kind: catalogEngine.isPassProductId(productId) ? 'pass' : 'lifetime' };
 }
@@ -1119,22 +1209,9 @@ async function adminAct(db, body, adminUid, { loadRegionCharge }) {
         }
       );
     } catch (_) { /* ignore */ }
-    if (order.supportTicketId) {
-      await db
-        .collection('supportTickets')
-        .doc(order.supportTicketId)
-        .set(
-          {
-            bankTransferFields: {
-              ...(order.bankTransferFields || {}),
-              status: STATUS.DEPOSIT_CONFIRMED,
-              requestId: orderId
-            },
-            updatedAt: now
-          },
-          { merge: true }
-        );
-    }
+    await syncTicketBankPaymentStatus(db, order.supportTicketId, STATUS.DEPOSIT_CONFIRMED, {
+      requestId: orderId
+    });
     // confirm_and_grant or alsoGrant → grant after confirm. Reply/close never grants.
     if (action === 'confirm_and_grant' || (body && body.alsoGrant === true)) {
       const fresh = (await orderRef.get()).data() || {};
@@ -1190,6 +1267,9 @@ async function adminAct(db, body, adminUid, { loadRegionCharge }) {
         }
       );
     } catch (_) { /* ignore */ }
+    await syncTicketBankPaymentStatus(db, order.supportTicketId, STATUS.UNVERIFIABLE, {
+      requestId: orderId
+    });
     return { ok: true, orderId, status: STATUS.UNVERIFIABLE };
   }
 
@@ -1208,6 +1288,9 @@ async function adminAct(db, body, adminUid, { loadRegionCharge }) {
       },
       { merge: true }
     );
+    await syncTicketBankPaymentStatus(db, order.supportTicketId, STATUS.CANCELLED, {
+      requestId: orderId
+    });
     return { ok: true, orderId, status: STATUS.CANCELLED };
   }
 
@@ -1279,6 +1362,7 @@ module.exports = {
   SETTINGS_COL,
   SETTINGS_DOC,
   STATUS,
+  PAYMENT_STATUS_LABEL_KO,
   ALLOW_MODES,
   DEFAULT_SETTINGS,
   normalizeSettings,
@@ -1295,5 +1379,11 @@ module.exports = {
   isBankEligibleProductId,
   listCatalogProductsForBank,
   adminAct,
-  createHandlers
+  createHandlers,
+  paymentStatusLabelKo,
+  formatKstDateTime,
+  formatKrwAmount,
+  buildBankTransferUserTicketContent,
+  buildBankTransferListPreview,
+  syncTicketBankPaymentStatus
 };

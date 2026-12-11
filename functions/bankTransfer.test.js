@@ -6,11 +6,17 @@ const {
   publicSettings,
   DEFAULT_SETTINGS,
   STATUS,
+  PAYMENT_STATUS_LABEL_KO,
   ALLOW_MODES,
   resolveAllowMode,
   resolveGrantKind,
   assertProductAllowedBySettings,
-  isAccountConfigured
+  isAccountConfigured,
+  paymentStatusLabelKo,
+  formatKstDateTime,
+  formatKrwAmount,
+  buildBankTransferUserTicketContent,
+  buildBankTransferListPreview
 } = require('./bankTransfer');
 
 function testNormalizeDefaults() {
@@ -177,6 +183,41 @@ function testDepositAtNoLongerRequiredInSourceContract() {
   assert.ok(/입금자명을 입력해 주세요/.test(src), 'depositor still required');
 }
 
+function testUserFacingTicketBodyHidesInternals() {
+  const body = buildBankTransferUserTicketContent({
+    productName: '5,000 크레딧',
+    amount: 6500,
+    depositorName: '테스트',
+    provisioningEmail: 'user@example.com',
+    receivedAt: Date.parse('2026-12-11T00:17:00+09:00')
+  });
+  assert.ok(body.includes('계좌이체 입금 확인 요청입니다.'));
+  assert.ok(body.includes('구매 상품: 5,000 크레딧'));
+  assert.ok(body.includes('입금 금액: 6,500원'));
+  assert.ok(body.includes('입금자명: 테스트'));
+  assert.ok(body.includes('지급 계정: user@example.com'));
+  assert.ok(body.includes('신청 일시:'));
+  assert.ok(!/신청 ID/.test(body));
+  assert.ok(!/CREDIT_/.test(body));
+  assert.ok(!/receivedAt/.test(body));
+  assert.ok(!/deposit_pending/.test(body));
+  assert.ok(!/T00:17:00/.test(body));
+  assert.strictEqual(paymentStatusLabelKo(STATUS.DEPOSIT_PENDING), '입금 확인 대기');
+  assert.strictEqual(PAYMENT_STATUS_LABEL_KO.completed, '지급 완료');
+  assert.strictEqual(formatKrwAmount(6500), '6,500원');
+  assert.ok(formatKstDateTime(Date.parse('2026-12-11T00:17:00+09:00')).includes('2026.12.11'));
+  const preview = buildBankTransferListPreview({ amount: 6500, depositorName: '테스트' });
+  assert.strictEqual(preview, '6,500원 · 입금자명: 테스트');
+}
+
+function testCreatePathWritesCleanContentContract() {
+  const src = require('fs').readFileSync(require('path').join(__dirname, 'bankTransfer.js'), 'utf8');
+  assert.ok(/buildBankTransferUserTicketContent/.test(src));
+  assert.ok(/syncTicketBankPaymentStatus/.test(src));
+  assert.ok(!/신청 ID: \$\{orderRef\.id\}/.test(src));
+  assert.ok(!/`상태: \$\{STATUS\.DEPOSIT_PENDING\}`/.test(src));
+}
+
 testNormalizeDefaults();
 testLegacyObsoleteFlagsDoNotBlock();
 testPublicReadyFromAccountNotStoredEnabled();
@@ -188,4 +229,6 @@ testNewCatalogProductsAutoEligible();
 testUnsupportedGrantBlocked();
 testObsoleteAllowModeDisabledNoLongerBlocks();
 testDepositAtNoLongerRequiredInSourceContract();
+testUserFacingTicketBodyHidesInternals();
+testCreatePathWritesCleanContentContract();
 console.log('bankTransfer.test.js OK');

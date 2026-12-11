@@ -40,7 +40,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./assets/css/style.css?v=bank-modal-2">
+  <link rel="stylesheet" href="./assets/css/style.css?v=bank-display-1">
   <link rel="stylesheet" href="./assets/css/admin-push.css?v=settlement-1">
   <link rel="stylesheet" href="assets/css/theme-light.css?v=hub-md-list-2">
   <script defer src="./assets/js/analytics.js"></script>
@@ -978,12 +978,12 @@
                 <div class="admin-list-toolbar">
                   <select id="adminBankTransferStatusFilter" aria-label="상태">
                     <option value="all">전체</option>
-                    <option value="deposit_pending">입금 대기</option>
-                    <option value="deposit_confirmed">입금 확인</option>
+                    <option value="deposit_pending">입금 확인 대기</option>
+                    <option value="deposit_confirmed">입금 확인 완료</option>
                     <option value="completed">지급 완료</option>
-                    <option value="grant_failed">지급 실패</option>
-                    <option value="unverifiable">미확인</option>
-                    <option value="cancelled">취소</option>
+                    <option value="grant_failed">지급 처리 오류</option>
+                    <option value="unverifiable">입금 확인 필요</option>
+                    <option value="cancelled">신청 취소</option>
                   </select>
                 </div>
                 <div id="adminBankTransferList" class="admin-table-wrap"><p class="muted small">불러오는 중...</p></div>
@@ -1133,14 +1133,14 @@
     <div class="footer-copy">© <span id="year"></span> MidiAI Studio</div>
   </footer>
   <script>window.MIDIAI_BASE_PATH='./';</script>
-  <script src="./assets/js/admin-nav.js?v=bank-modal-2"></script>
+  <script src="./assets/js/admin-nav.js?v=bank-display-1"></script>
   <script type="module" src="./assets/js/config.js?v=admin-access-1"></script>
-  <script type="module" src="./assets/js/app.js?v=bank-modal-2"></script>
+  <script type="module" src="./assets/js/app.js?v=bank-display-1"></script>
   <script type="module" src="./assets/js/pricing-admin.js?v=purchase-license-orchestra-1"></script>
-  <script type="module" src="./assets/js/admin-console.js?v=bank-modal-2"></script>
+  <script type="module" src="./assets/js/admin-console.js?v=bank-display-1"></script>
   <script type="module" src="./assets/js/admin-welcome-benefit.js?v=welcome-ui-5"></script>
   <script type="module" src="./assets/js/admin-push.js?v=push-1"></script>
   <script type="module" src="./assets/js/admin-settlement.js?v=settlement-1"></script>
-  <script type="module" src="./assets/js/admin-bank-transfer.js?v=bank-modal-2"></script>
+  <script type="module" src="./assets/js/admin-bank-transfer.js?v=bank-display-1"></script>
 </body>
 </html>

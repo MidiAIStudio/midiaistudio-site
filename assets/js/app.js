@@ -332,7 +332,7 @@ const I18N = {
     '라이선스 구매하기':'Buy license','무료 체험 다운로드':'Download free trial','1:1 문의하기':'Contact support','Windows 지원':'Windows support','Google 계정 연동':'Google account linked','비공개 문의':'Private support','업데이트, 이벤트, 운영 안내를 확인합니다.':'Check updates, events, and service notices.','버전별 변경 사항을 확인합니다.':'Check changes by version.','비공개 문의를 작성하고 답변을 확인합니다.':'Create private tickets and check replies.','라이선스 상태와 로그인 정보를 확인합니다.':'Check license status and login details.','바로가기':'Open','문의하기':'Contact','확인하기':'View','최신 설치 파일':'Latest installer','Firestore downloads/latest 문서를 기준으로 최신 버전을 표시합니다.':'Shows the latest version from Firestore downloads/latest.','불러오는 중...':'Loading...','최신 설치 파일과 버전 정보를 확인합니다.':'Check the latest installer and version info.',
     'Google 로그인':'Sign in with Google','로그인 전':'Not signed in','Google 로그인으로 라이선스 확인 준비':'Sign in with Google to check your license','라이선스 확인 전':'License not checked',
     '공지 상세':'Notice detail','자주 묻는 질문':'FAQ','비공개 1:1 문의':'Private support','문의 등록':'Submit ticket','문의 상세':'Ticket detail','라이선스 구매':'Buy license','MidiAI Studio License':'MidiAI Studio License','패치노트 등록':'Add patch note','공지 등록':'Add notice','FAQ 등록':'Add FAQ','라이선스 저장':'Save license','문의 답변':'Ticket replies','공지 작성':'Write notice','패치노트 작성':'Write patch note','FAQ 작성':'Write FAQ','라이선스 지급/수정':'Grant/edit license',
-    '제목':'Title','내용':'Content','검색':'Search','버전':'Version','질문':'Question','답변':'Answer','순서':'Order','상단 고정':'Pin to top','플랜':'Plan','상태':'Status','메모':'Memo','사용자 UID':'User UID','등록':'Submit','저장':'Save','문의 내용을 자세히 적어주세요.':'Please describe your issue in detail.','로그인 오류 / 라이선스 문의':'Login issue / license question','로그인이 필요합니다.':'Sign-in required.','내가 작성한 비공개 문의와 답변을 확인합니다.':'View your private tickets and replies.','문의 내용은 작성자와 관리자만 볼 수 있습니다. 로그인 후 작성해주세요.':'Only you and the admin can view this ticket. Please sign in first.','role=admin 계정만 사용할 수 있습니다.':'Only role=admin accounts can use this page.',
+    '제목':'Title','내용':'Content','검색':'Search','버전':'Version','질문':'Question','답변':'Answer','순서':'Order','상단 고정':'Pin to top','플랜':'Plan','상태':'Status','메모':'Memo','사용자 UID':'User UID','등록':'Submit','저장':'Save','문의 내용을 자세히 적어주세요.':'Please describe your issue in detail.','로그인 오류 / 라이선스 문의':'Login issue / license question','로그인이 필요합니다.':'Sign-in required.','내가 작성한 비공개 문의와 답변을 확인합니다.':'View your private tickets and replies.','문의 항목을 눌러 상담사·AI와 나눈 대화를 이어서 확인합니다.':'You can review your submitted tickets and customer support replies.','접수한 문의 내역과 고객지원 답변을 확인할 수 있습니다.':'You can review your submitted tickets and customer support replies.','문의 내용은 작성자와 관리자만 볼 수 있습니다. 로그인 후 작성해주세요.':'Only you and the admin can view this ticket. Please sign in first.','role=admin 계정만 사용할 수 있습니다.':'Only role=admin accounts can use this page.',
     '답변 완료':'Answered','종료':'Closed','접수':'Open','권한이 없습니다.':'You do not have permission.','관리자 로그인이 필요합니다.':'Admin sign-in required.','표시할 내용이 없습니다.':'Nothing to show.','확인 실패':'Check failed','저장 완료':'Saved','수정':'Edit','삭제':'Delete','종료 처리':'Close','관리':'Manage','상세 보기':'Open detail','공지 관리':'Manage notices','패치노트 관리':'Manage patch notes','FAQ 관리':'Manage FAQ','정말 삭제할까요?':'Delete this item?','수정 완료':'Updated','삭제 완료':'Deleted','문의가 등록되었습니다.':'Ticket created.',
     '이용약관':'Terms of use','개인정보처리방침':'Privacy policy','환불정책':'Refund policy','사업자정보':'Business info','고객센터':'Support','AI 기반 MIDI 변환 소프트웨어':'AI-powered MIDI conversion software','AI 기반 MIDI 변환 소프트웨어 · 디지털 라이선스 상품':'AI-powered MIDI conversion software · digital license',
     '피아노 커버 작업실':'Piano cover studio','YouTube 링크나 오디오 파일을 불러와 AI가 MIDI로 변환합니다.':'Load a YouTube link or audio file and convert it to MIDI with AI.','변환·편집·악보 변환·악보 편집까지 한 앱에서 이어집니다.':'Conversion, editing, score conversion, and score editing — all in one app.','영상·오디오를 MIDI로':'Video & audio to MIDI','YouTube 링크 붙여넣기, 로컬 파일 업로드, 곡 검색으로 작업을 시작합니다. 웨이브폼 미리보기와 구간 선택 후 원하는 악기로 MIDI를 받습니다.':'Start with a YouTube link, local upload, or song search. Preview the waveform, pick a range, and export MIDI for your instrument.','YouTube 링크 분석':'YouTube link analysis','웨이브폼 미리듣기':'Waveform preview','출력 악기·구간 선택':'Choose instrument & range','MIDI 편집 PRO':'MIDI Editor PRO','멀티트랙 피아노 롤':'Multi-track piano roll','변환된 MIDI를 바로 편집합니다. 128종 악기, 벨로시티·피치벤드·모듈레이션, 실행취소/복사/양자화까지 프로 편집 환경을 제공합니다.':'Edit converted MIDI right away — 128 instruments, velocity/pitch bend/modulation, undo/copy/quantize.','128종 악기 지원':'128 instruments','벨로시티·CC 파라미터 편집':'Velocity & CC editing','악보 변환 · BETA':'Score conversion · BETA','MIDI ↔ 악보':'MIDI ↔ Score','MIDI를 PDF·MusicXML 악보로 저장하고, PDF 악보를 인식해 MIDI로 다시 변환합니다. 곡 제목·작사·작곡 메타데이터까지 함께 다룰 수 있습니다.':'Save MIDI as PDF/MusicXML scores, and recognize PDF scores back into MIDI — with title, lyricist, and composer metadata.','MIDI → PDF / MusicXML':'MIDI → PDF / MusicXML','PDF → MIDI 변환':'PDF → MIDI conversion','악보 미리보기 · 결과 폴더 저장':'Score preview · save to results folder','악보 편집기 · BETA':'Score editor · BETA','악보를 바로 수정':'Edit scores directly','변환된 악보를 페이지·연속·타임라인으로 보며 음표와 벨로시티를 편집합니다. AI 검토 제안으로 피치 점프·겹침 음표 등을 확인하고 바로 반영할 수 있습니다.':'View converted scores in page, continuous, or timeline mode and edit notes and velocity. Use AI review suggestions for pitch jumps and overlapping notes.','페이지 / 연속 / 타임라인 보기':'Page / continuous / timeline views','음표 선택·속성 편집':'Note selection & property editing','AI 검토 제안':'AI review suggestions','홈 · 포털 연동':'Home · portal sync','공지사항, 패치노트, 라이선스 상태를 앱 안에서 확인하고 Studio로 바로 이동합니다.':'Check notices, patch notes, and license status in-app, then jump into Studio.','Google 로그인 후 홈페이지 자유게시판 글을 앱에서 바로 확인하고 작성할 수 있습니다.':'After Google sign-in, browse and post on the free board from the app.','라이브러리':'Library','변환·편집한 MIDI 파일을 라이브러리에서 관리하고 다시 열어 작업을 이어갑니다.':'Manage converted and edited MIDI files in the library and reopen them anytime.','정식 라이선스 혜택':'Full license benefits','전체 구간 MIDI 변환':'Full-song MIDI conversion','악기 변환':'Instrument conversion','제한 없는 저장 · full song export':'Unlimited save · full song export','MIDI 편집 기능':'MIDI editing features','악보 변환 · MIDI ↔ PDF':'Score conversion · MIDI ↔ PDF','악보 편집기':'Score editor',
@@ -351,7 +351,7 @@ const I18N = {
     '라이선스 구매하기':'ライセンス購入','무료 체험 다운로드':'無料体験ダウンロード','1:1 문의하기':'問い合わせる','Windows 지원':'Windows対応','Google 계정 연동':'Googleアカウント連携','비공개 문의':'非公開問い合わせ','업데이트, 이벤트, 운영 안내를 확인합니다.':'アップデート、イベント、運営案内を確認できます。','버전별 변경 사항을 확인합니다.':'バージョン別の変更内容を確認できます。','비공개 문의를 작성하고 답변을 확인합니다.':'非公開問い合わせを作成し、返信を確認できます。','라이선스 상태와 로그인 정보를 확인합니다.':'ライセンス状態とログイン情報を確認できます。','바로가기':'開く','문의하기':'問い合わせ','확인하기':'確認','최신 설치 파일':'最新インストーラー','Firestore downloads/latest 문서를 기준으로 최신 버전을 표시합니다.':'Firestore downloads/latest を基準に最新バージョンを表示します。','불러오는 중...':'読み込み中...','최신 설치 파일과 버전 정보를 확인합니다.':'最新インストーラーとバージョン情報を確認できます。',
     'Google 로그인':'Googleログイン','로그인 전':'未ログイン','Google 로그인으로 라이선스 확인 준비':'Googleログインでライセンス確認','라이선스 확인 전':'ライセンス未確認',
     '공지 상세':'お知らせ詳細','자주 묻는 질문':'よくある質問','비공개 1:1 문의':'非公開お問い合わせ','문의 등록':'送信','문의 상세':'問い合わせ詳細','라이선스 구매':'ライセンス購入','MidiAI Studio License':'MidiAI Studio License','패치노트 등록':'パッチノート登録','공지 등록':'お知らせ登録','FAQ 등록':'FAQ登録','라이선스 저장':'ライセンス保存','문의 답변':'問い合わせ返信','공지 작성':'お知らせ作成','패치노트 작성':'パッチノート作成','FAQ 작성':'FAQ作成','라이선스 지급/수정':'ライセンス付与/修正',
-    '제목':'タイトル','내용':'内容','검색':'検索','버전':'バージョン','질문':'質問','답변':'回答','순서':'順序','상단 고정':'上部固定','플랜':'プラン','상태':'状態','메모':'メモ','사용자 UID':'ユーザーUID','등록':'登録','저장':'保存','문의 내용을 자세히 적어주세요.':'お問い合わせ内容を詳しく入力してください。','로그인 오류 / 라이선스 문의':'ログインエラー / ライセンス問い合わせ','로그인이 필요합니다.':'ログインが必要です。','내가 작성한 비공개 문의와 답변을 확인합니다.':'自分の非公開問い合わせと返信を確認します。','문의 내용은 작성자와 관리자만 볼 수 있습니다. 로그인 후 작성해주세요.':'問い合わせ内容は作成者と管理者のみ閲覧できます。ログイン後に作成してください。','role=admin 계정만 사용할 수 있습니다.':'role=adminアカウントのみ使用できます。',
+    '제목':'タイトル','내용':'内容','검색':'検索','버전':'バージョン','질문':'質問','답변':'回答','순서':'順序','상단 고정':'上部固定','플랜':'プラン','상태':'状態','메모':'メモ','사용자 UID':'ユーザーUID','등록':'登録','저장':'保存','문의 내용을 자세히 적어주세요.':'お問い合わせ内容を詳しく入力してください。','로그인 오류 / 라이선스 문의':'ログインエラー / ライセンス問い合わせ','로그인이 필요합니다.':'ログインが必要です。','내가 작성한 비공개 문의와 답변을 확인합니다.':'自分の非公開問い合わせと返信を確認します。','문의 항목을 눌러 상담사·AI와 나눈 대화를 이어서 확인합니다.':'受付した問い合わせとカスタマーサポートの返信を確認できます。','접수한 문의 내역과 고객지원 답변을 확인할 수 있습니다.':'受付した問い合わせとカスタマーサポートの返信を確認できます。','문의 내용은 작성자와 관리자만 볼 수 있습니다. 로그인 후 작성해주세요.':'問い合わせ内容は作成者と管理者のみ閲覧できます。ログイン後に作成してください。','role=admin 계정만 사용할 수 있습니다.':'role=adminアカウントのみ使用できます。',
     '답변 완료':'回答済み','종료':'終了','접수':'受付','권한이 없습니다.':'権限がありません。','관리자 로그인이 필요합니다.':'管理者ログインが必要です。','표시할 내용이 없습니다.':'表示する内容がありません。','확인 실패':'確認失敗','저장 완료':'保存完了','수정':'編集','삭제':'削除','종료 처리':'終了にする','관리':'管理','상세 보기':'詳細を見る','공지 관리':'お知らせ管理','패치노트 관리':'パッチノート管理','FAQ 관리':'FAQ管理','정말 삭제할까요?':'本当に削除しますか？','수정 완료':'更新しました','삭제 완료':'削除しました','문의가 등록되었습니다.':'問い合わせを登録しました。',
     '이용약관':'利用規約','개인정보처리방침':'プライバシーポリシー','환불정책':'返金ポリシー','사업자정보':'事業者情報','고객센터':'サポート','AI 기반 MIDI 변환 소프트웨어':'AIベースMIDI変換ソフト','AI 기반 MIDI 변환 소프트웨어 · 디지털 라이선스 상품':'AIベースMIDI変換ソフト · デジタルライセンス商品',
     '피아노 커버 작업실':'ピアノカバー作業室','YouTube 링크나 오디오 파일을 불러와 AI가 MIDI로 변환합니다.':'YouTubeリンクやオーディオファイルを読み込み、AIがMIDIに変換します。','변환·편집·악보 변환·악보 편집까지 한 앱에서 이어집니다.':'変換・編集・楽譜変換・楽譜編集まで1つのアプリで続けられます。','영상·오디오를 MIDI로':'映像・オーディオをMIDIに','YouTube 링크 붙여넣기, 로컬 파일 업로드, 곡 검색으로 작업을 시작합니다. 웨이브폼 미리보기와 구간 선택 후 원하는 악기로 MIDI를 받습니다.':'YouTubeリンクの貼り付け、ローカルアップロード、曲検索で作業を開始。波形プレビューと区間選択後、希望の楽器でMIDIを取得できます。','YouTube 링크 분석':'YouTubeリンク解析','웨이브폼 미리듣기':'波形プレビュー','출력 악기·구간 선택':'出力楽器・区間選択','MIDI 편집 PRO':'MIDI編集 PRO','멀티트랙 피아노 롤':'マルチトラックピアノロール','변환된 MIDI를 바로 편집합니다. 128종 악기, 벨로시티·피치벤드·모듈레이션, 실행취소/복사/양자화까지 프로 편집 환경을 제공합니다.':'変換したMIDIをすぐ編集。128種楽器、ベロシティ・ピッチベンド・モジュレーション、元に戻す/コピー/クオンタイズまで対応。','128종 악기 지원':'128種楽器対応','벨로시티·CC 파라미터 편집':'ベロシティ・CC編集','악보 변환 · BETA':'楽譜変換 · BETA','MIDI ↔ 악보':'MIDI ↔ 楽譜','MIDI를 PDF·MusicXML 악보로 저장하고, PDF 악보를 인식해 MIDI로 다시 변환합니다. 곡 제목·작사·작곡 메타데이터까지 함께 다룰 수 있습니다.':'MIDIをPDF・MusicXML楽譜として保存し、PDF楽譜を認識してMIDIに再変換。曲名・作詞・作曲メタデータにも対応。','MIDI → PDF / MusicXML':'MIDI → PDF / MusicXML','PDF → MIDI 변환':'PDF → MIDI変換','악보 미리보기 · 결과 폴더 저장':'楽譜プレビュー・結果フォルダ保存','악보 편집기 · BETA':'楽譜エディター · BETA','악보를 바로 수정':'楽譜をその場で編集','변환된 악보를 페이지·연속·타임라인으로 보며 음표와 벨로시티를 편집합니다. AI 검토 제안으로 피치 점프·겹침 음표 등을 확인하고 바로 반영할 수 있습니다.':'変換した楽譜をページ・連続・タイムライン表示で確認し、音符とベロシティを編集。AIレビュー提案でピッチジャンプや重なり音符をすぐ反映できます。','페이지 / 연속 / 타임라인 보기':'ページ / 連続 / タイムライン表示','음표 선택·속성 편집':'音符選択・属性編集','AI 검토 제안':'AIレビュー提案','홈 · 포털 연동':'ホーム・ポータル連携','공지사항, 패치노트, 라이선스 상태를 앱 안에서 확인하고 Studio로 바로 이동합니다.':'お知らせ、パッチノート、ライセンス状態をアプリ内で確認しStudioへ移動できます。','Google 로그인 후 홈페이지 자유게시판 글을 앱에서 바로 확인하고 작성할 수 있습니다.':'Googleログイン後、自由掲示板の投稿をアプリで確認・作成できます。','라이브러리':'ライブラリ','변환·편집한 MIDI 파일을 라이브러리에서 관리하고 다시 열어 작업을 이어갑니다.':'変換・編集したMIDIをライブラリで管理し、再度開いて作業を続けられます。','정식 라이선스 혜택':'正式ライセンス特典','전체 구간 MIDI 변환':'全曲MIDI変換','악기 변환':'楽器変換','제한 없는 저장 · full song export':'無制限保存 · full song export','MIDI 편집 기능':'MIDI編集機能','악보 변환 · MIDI ↔ PDF':'楽譜変換 · MIDI ↔ PDF','악보 편집기':'楽譜エディター',
@@ -3186,15 +3186,37 @@ function renderBankTransferSuccess(result){
   if(!body) return;
   bankTransferModalUid = null;
   bankTransferClientNonce = null;
-  const requestId = result?.requestId || result?.orderId || '';
+  // ticketId kept only for deep-link — never shown as text
   const ticketId = result?.ticketId || '';
   const ticketHref = ticketId
     ? `./my-tickets.html?open=${encodeURIComponent(ticketId)}`
     : './my-tickets.html';
-  const successGrantNoun = bankTransferGrantKindForSelectedProduct() === 'credit' ? '크레딧' : '이용권';
+  const summary = bankTransferProductSummary();
+  const productName = String(result?.productName || summary.productName || '').trim() || '-';
+  const amountN = Number(result?.amount);
+  const amountText = Number.isFinite(amountN)
+    ? `${amountN.toLocaleString('ko-KR')}원`
+    : (summary.amountText || '-');
+  const email = String(result?.provisioningEmail || currentUser?.email || '').trim() || '-';
+  const grantKind = result?.grantKind || bankTransferGrantKindForSelectedProduct();
+  const grantNotice = bankTransferGrantNoticeText({
+    ...summary,
+    productName,
+    grantKind,
+    creditQty: result?.creditAmount != null ? result.creditAmount : summary.creditQty,
+    durationDays: result?.durationDays != null ? result.durationDays : summary.durationDays
+  });
+  const statusLabel = bankPaymentStatusLabel(result?.status || 'deposit_pending') || '입금 확인 대기';
   body.innerHTML = `<h3 id="purchaseModalTitle">계좌이체 신청 접수</h3>
-    <p class="purchase-modal-lead">입금 확인 요청이 접수되었습니다. 관리자 확인 후 ${esc(successGrantNoun)}이 지급됩니다. 신청만으로 즉시 지급되지 않습니다.</p>
-    ${requestId ? `<p class="purchase-modal-lead">신청 ID: <strong>${esc(requestId)}</strong></p>` : ''}
+    <p class="purchase-modal-lead">입금 확인 요청이 접수되었습니다. 신청만으로 즉시 지급되지 않습니다.</p>
+    <div class="purchase-bank-purchase" id="bankTransferSuccessPanel">
+      <div><span>구매 상품</span><strong>${esc(productName)}</strong></div>
+      <div><span>입금 금액</span><strong class="purchase-bank-amount">${esc(amountText)}</strong></div>
+      <div class="purchase-bank-purchase-divider" role="presentation"></div>
+      <div><span>지급 계정</span><strong>${esc(email)}</strong></div>
+      <div><span>상태</span><strong>${esc(statusLabel)}</strong></div>
+    </div>
+    <p class="purchase-bank-grant-note">${esc(grantNotice)}</p>
     <div class="purchase-modal-actions">
       <a class="secondary" href="${esc(ticketHref)}">나의 문의 확인</a>
       <button type="button" class="primary" data-purchase-modal="close">닫기</button>
@@ -6659,11 +6681,15 @@ function stopMyTicketReplies(){
 function myTicketRowHtml(t){
   const open = myTicketOpenId === t.id;
   const unreadCls = hasUnreadTicketReply(t) ? ' is-unread' : '';
-  const preview = String(t.lastMessage || t.content || '').replace(/\s+/g,' ').slice(0, 72);
+  const isBank = isBankTransferTicket(t);
+  const title = isBank ? bankTicketListTitle(t) : (t.title || '(제목 없음)');
+  const preview = isBank
+    ? bankTicketListPreview(t)
+    : String(t.lastMessage || t.content || '').replace(/\s+/g,' ').slice(0, 72);
   return `<article class="my-ticket-item${open?' is-open':''}${unreadCls}" data-my-ticket="${esc(t.id)}">
     <button type="button" class="my-ticket-summary" data-my-ticket-toggle="${esc(t.id)}" aria-expanded="${open?'true':'false'}">
       <span class="my-ticket-summary-main">
-        <b>${esc(t.title||'(제목 없음)')}</b>
+        <b>${esc(title)}</b>
         <small>${esc(preview || '대화를 열려면 클릭하세요')}</small>
       </span>
       <span class="my-ticket-summary-meta">
@@ -7163,7 +7189,110 @@ async function createTicket(e){
   finally{ if(submitBtn) submitBtn.disabled = !currentUser; }
 }
 function showFormMsg(key,ok=true){ const el=$('ticketFormMsg'); if(el){ el.textContent=tr(key)===key?key:tr(key); el.style.color=ok?'#8ff3c5':'#ff9aac'; } }
+const BANK_PAYMENT_STATUS_LABEL_KO = {
+  deposit_pending: '입금 확인 대기',
+  deposit_confirmed: '입금 확인 완료',
+  completed: '지급 완료',
+  grant_failed: '지급 처리 오류',
+  unverifiable: '입금 확인 필요',
+  cancelled: '신청 취소'
+};
+function bankPaymentStatusLabel(st){
+  const key = String(st || '').trim().toLowerCase();
+  return BANK_PAYMENT_STATUS_LABEL_KO[key] || '';
+}
+function isBankTransferTicket(t){
+  if(!t) return false;
+  if(t.bankTransferFields) return true;
+  if(t.category === 'bank_transfer' || t.ticketType === 'bank_transfer_deposit') return true;
+  if(t.linkedBankTransferRequestId || t.bankTransferRequestId) return true;
+  return false;
+}
+function formatBankKstDateTime(msOrTs){
+  let ms = null;
+  if(typeof msOrTs === 'number' && Number.isFinite(msOrTs)) ms = msOrTs;
+  else if(msOrTs && typeof msOrTs === 'object' && msOrTs.seconds != null) ms = Number(msOrTs.seconds) * 1000;
+  else if(msOrTs){
+    const d = new Date(msOrTs);
+    if(!Number.isNaN(d.getTime())) ms = d.getTime();
+  }
+  if(ms == null) return '';
+  try{
+    const parts = new Intl.DateTimeFormat('ko-KR', {
+      timeZone: 'Asia/Seoul',
+      year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: 'numeric', minute: '2-digit', hour12: true
+    }).formatToParts(new Date(ms));
+    const get = (type) => parts.find((p)=>p.type===type)?.value || '';
+    return `${get('year')}.${get('month')}.${get('day')} ${get('dayPeriod')} ${get('hour')}:${get('minute')}`;
+  }catch{
+    return new Date(ms).toLocaleString('ko-KR', { timeZone:'Asia/Seoul' });
+  }
+}
+function formatBankKrwAmount(amount){
+  const n = Number(amount);
+  if(!Number.isFinite(n)) return '';
+  return `${Math.round(n).toLocaleString('ko-KR')}원`;
+}
+/** User-facing bank ticket body from structured fields (legacy-safe; does not rewrite stored content). */
+function bankTicketUserDisplayContent(t){
+  const bf = t?.bankTransferFields;
+  if(!bf || typeof bf !== 'object') return String(t?.content || '');
+  const productName = String(bf.productName || '').trim() || '상품';
+  const amountText = formatBankKrwAmount(bf.amount);
+  const depositorName = String(bf.depositorName || '').trim() || '-';
+  const email = String(bf.provisioningEmail || t.email || '').trim() || '-';
+  const whenText = formatBankKstDateTime(bf.receivedAt || bf.submittedAt || t.createdAt);
+  const lines = [
+    '계좌이체 입금 확인 요청입니다.',
+    `구매 상품: ${productName}`,
+    amountText ? `입금 금액: ${amountText}` : null,
+    `입금자명: ${depositorName}`,
+    `지급 계정: ${email}`,
+    whenText ? `신청 일시: ${whenText}` : null
+  ].filter(Boolean);
+  if(bf.depositAt) lines.push(`입금 일시(신청자 기재·참고): ${String(bf.depositAt).trim()}`);
+  return lines.join('\n');
+}
+function bankTicketListPreview(t){
+  const bf = t?.bankTransferFields;
+  if(bf && typeof bf === 'object'){
+    const amountText = formatBankKrwAmount(bf.amount);
+    const depositorName = String(bf.depositorName || '').trim();
+    const bits = [];
+    if(amountText) bits.push(amountText);
+    if(depositorName) bits.push(`입금자명: ${depositorName}`);
+    if(bits.length) return bits.join(' · ').slice(0, 72);
+  }
+  // Legacy fallback: strip internal ID / code-looking lines from preview
+  const raw = String(t?.lastMessage || t?.content || '').replace(/\s+/g, ' ');
+  return raw
+    .replace(/신청\s*ID\s*:[^\n]*/gi, '')
+    .replace(/\b(deposit_pending|deposit_confirmed|grant_failed|unverifiable)\b/gi, '')
+    .replace(/receivedAt\s*:?[^\n]*/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
+    .slice(0, 72);
+}
+function bankTicketListTitle(t){
+  const title = String(t?.title || '').trim();
+  if(title) return title;
+  const name = String(t?.bankTransferFields?.productName || '').trim();
+  return name ? `계좌이체 입금 확인 · ${name}` : '계좌이체 입금 확인';
+}
+function bankPaymentStatusBadge(row){
+  const paySt = row?.bankTransferFields?.status || row?.bankPaymentStatus || '';
+  const label = bankPaymentStatusLabel(paySt) || bankPaymentStatusLabel('deposit_pending');
+  const key = String(paySt || 'deposit_pending').toLowerCase();
+  const cls = key === 'completed' ? 'answered'
+    : (key === 'grant_failed' || key === 'unverifiable' || key === 'cancelled') ? 'closed'
+    : 'mode-waiting';
+  return `<span class="badge ${esc(cls)}">${esc(label)}</span>`;
+}
 function statusBadge(st, row){
+  if(row && isBankTransferTicket(row)){
+    return bankPaymentStatusBadge(row);
+  }
   if(row && isOfficialSupportTicket(row)){
     const mode=String(row.conversationMode||'').toLowerCase();
     if(mode==='waiting_human') return `<span class="badge mode-waiting">상담 대기</span>`;
@@ -7191,23 +7320,32 @@ function ticketShell(t, detail=false, admin=false){
       : '';
     const bankReqId = t.bankTransferFields?.requestId || t.bankTransferRequestId || t.linkedBankTransferRequestId || '';
     const bankFields = t.bankTransferFields || {};
-    const bankReceivedRaw = bankFields.receivedAt || bankFields.submittedAt || t.createdAt || '';
-    const bankReceivedLabel = bankReceivedRaw
-      ? (typeof bankReceivedRaw === 'number'
-        ? new Date(bankReceivedRaw).toLocaleString('ko-KR')
-        : (fmtShortDate(bankReceivedRaw) || String(bankReceivedRaw)))
-      : '';
+    const bankReceivedLabel = formatBankKstDateTime(bankFields.receivedAt || bankFields.submittedAt || t.createdAt) || '';
     const bankDepositLegacy = bankFields.depositAt
       ? `\n입금일시(신청자 기재·과거): ${esc(bankFields.depositAt)}`
       : '';
-    const bankBlock = t.bankTransferFields
-      ? `<div class="admin-ticket-ai-summary"><b>계좌이체 입금 확인</b>\n신청 ID: ${esc(bankReqId)}\n상품: ${esc(bankFields.productName||'')} (${esc(bankFields.productId||'')})\n금액: ${esc(String(bankFields.amount||''))} ${esc(bankFields.currency||'')}\n입금자: ${esc(bankFields.depositorName||'')}\n지급 계정: ${esc(bankFields.provisioningEmail || t.email || '')}\n신청 접수: ${esc(bankReceivedLabel)}${bankDepositLegacy}\n상태: ${esc(bankFields.status||'')}${admin && bankReqId ? `\n<div class="admin-ticket-reply-actions" style="margin-top:8px"><button type="button" class="secondary mini-btn" data-bt-ticket-act="confirm_deposit" data-bt-id="${esc(bankReqId)}">입금확인</button><button type="button" class="primary mini-btn" data-bt-ticket-act="confirm_and_grant" data-bt-id="${esc(bankReqId)}">확인+지급</button><button type="button" class="secondary mini-btn" data-bt-ticket-act="grant" data-bt-id="${esc(bankReqId)}">지급</button><a class="secondary mini-btn" href="./admin.html?tab=bankTransfer">계좌이체 관리</a></div>` : ''}</div>`
-      : '';
-    return `<article class="hub-post-detail"><div class="post-card-head"><div class="post-kicker">공식 1:1 문의</div><h1>${esc(t.title||'')}</h1><div class="post-meta-grid"><span>${statusBadge(t.status,t)}</span><span><em>작성일</em><b>${esc(fmtShortDate(t.createdAt))}</b></span>${metaExtra}</div></div>${summary}${bankBlock}<div class="post-body-content hub-post-body">${nl2br(t.content||'')}</div>${ticketAttachmentsHtml(t.attachments)}${actions}<section class="hub-replies-panel" id="ticketReplies"><h3>대화</h3><div class="ticket-replies hub-reply-list" data-replies="${esc(t.id)}"></div>${form}</section></article>`;
+    const bankPayLabel = bankPaymentStatusLabel(bankFields.status) || bankFields.status || '';
+    const bankAmountText = formatBankKrwAmount(bankFields.amount)
+      || [bankFields.amount, bankFields.currency].filter((x)=>x!=null && x!=='').join(' ');
+    let bankBlock = '';
+    if(t.bankTransferFields){
+      if(admin){
+        const adminActs = bankReqId
+          ? `\n<div class="admin-ticket-reply-actions" style="margin-top:8px"><button type="button" class="secondary mini-btn" data-bt-ticket-act="confirm_deposit" data-bt-id="${esc(bankReqId)}">입금확인</button><button type="button" class="primary mini-btn" data-bt-ticket-act="confirm_and_grant" data-bt-id="${esc(bankReqId)}">확인+지급</button><button type="button" class="secondary mini-btn" data-bt-ticket-act="grant" data-bt-id="${esc(bankReqId)}">지급</button><a class="secondary mini-btn" href="./admin.html?tab=bankTransfer">계좌이체 관리</a></div>`
+          : '';
+        bankBlock = `<div class="admin-ticket-ai-summary"><b>계좌이체 입금 확인</b>\n신청 ID: ${esc(bankReqId)}\n상품: ${esc(bankFields.productName||'')} (${esc(bankFields.productId||'')})\n금액: ${esc(bankAmountText)}\n입금자: ${esc(bankFields.depositorName||'')}\n지급 계정: ${esc(bankFields.provisioningEmail || t.email || '')}\n신청 접수: ${esc(bankReceivedLabel)}${bankDepositLegacy}\n상태: ${esc(bankPayLabel || bankFields.status ||'')}${adminActs}</div>`;
+      } else {
+        bankBlock = `<div class="admin-ticket-ai-summary"><b>계좌이체 입금 확인</b>\n구매 상품: ${esc(bankFields.productName||'')}\n입금 금액: ${esc(bankAmountText)}\n입금자명: ${esc(bankFields.depositorName||'')}\n지급 계정: ${esc(bankFields.provisioningEmail || t.email || '')}\n신청 일시: ${esc(bankReceivedLabel)}${bankDepositLegacy}\n상태: ${esc(bankPayLabel)}</div>`;
+      }
+    }
+    const bodyText = isBankTransferTicket(t) ? bankTicketUserDisplayContent(t) : (t.content || '');
+    const detailTitle = isBankTransferTicket(t) ? bankTicketListTitle(t) : (t.title || '');
+    return `<article class="hub-post-detail"><div class="post-card-head"><div class="post-kicker">공식 1:1 문의</div><h1>${esc(detailTitle)}</h1><div class="post-meta-grid"><span>${statusBadge(t.status,t)}</span><span><em>작성일</em><b>${esc(fmtShortDate(t.createdAt))}</b></span>${metaExtra}</div></div>${summary}${bankBlock}<div class="post-body-content hub-post-body">${nl2br(bodyText)}</div>${ticketAttachmentsHtml(t.attachments)}${actions}<section class="hub-replies-panel" id="ticketReplies"><h3>대화</h3><div class="ticket-replies hub-reply-list" data-replies="${esc(t.id)}"></div>${form}</section></article>`;
   }
   const href=`./my-tickets.html?open=${encodeURIComponent(t.id)}`;
   const unreadCls = hasUnreadTicketReply(t) ? ' is-unread' : '';
-  return `<a class="hub-list-row hub-ticket-row${unreadCls}" href="${href}" data-ticket-id="${esc(t.id)}"><div class="hub-col-title"><b>${esc(t.title||'(제목 없음)')}</b></div><div class="hub-col-cat">${esc(ticketCategoryLabel(t.category))}</div><div class="hub-col-badge">${statusBadge(t.status,t)}</div><div class="hub-col-date">${esc(fmtListDate(t.createdAt))}</div></a>`;
+  const listTitle = isBankTransferTicket(t) ? bankTicketListTitle(t) : (t.title || '(제목 없음)');
+  return `<a class="hub-list-row hub-ticket-row${unreadCls}" href="${href}" data-ticket-id="${esc(t.id)}"><div class="hub-col-title"><b>${esc(listTitle)}</b></div><div class="hub-col-cat">${esc(ticketCategoryLabel(t.category))}</div><div class="hub-col-badge">${statusBadge(t.status,t)}</div><div class="hub-col-date">${esc(fmtListDate(t.createdAt))}</div></a>`;
 }
 function listenReplies(ticketId, container, {adminView=false}={}){
   const {collection,query,orderBy,onSnapshot}=firestoreApi;
@@ -7259,13 +7397,16 @@ function adminTicketThreadHtml(ticket, replies, opts={}){
   const allowManage = opts.allowManage !== false
     && String(ticket?.status || '') !== 'closed'
     && String(ticket?.conversationMode || '') !== 'closed';
-  const openMsg = ticket?.content
+  const openContent = isBankTransferTicket(ticket)
+    ? bankTicketUserDisplayContent(ticket)
+    : (ticket?.content || '');
+  const openMsg = openContent
     ? {
         id: 'legacy-open',
         _legacyOpen: true,
         role: 'user',
         displayName: ticket.displayName || ticket.email || '사용자',
-        content: ticket.content,
+        content: openContent,
         createdAt: ticket.createdAt,
         attachments: ticket.attachments || []
       }
@@ -8619,6 +8760,9 @@ function adminTicketStatusLabel(st){
   return ({open:'미답변', pending:'처리 중', answered:'답변완료', closed:'종료'})[v] || st || '미답변';
 }
 function ticketStatusPill(row){
+  if(row && isBankTransferTicket(row)){
+    return bankPaymentStatusBadge(row);
+  }
   if(row && !isOfficialSupportTicket(row)){
     return `<span class="badge mode-ai">AI 세션</span>`;
   }
@@ -8790,9 +8934,10 @@ function renderAdminTicketTable(){
           const bankReqId = t.bankTransferFields?.requestId || t.bankTransferRequestId || t.linkedBankTransferRequestId || '';
           if(!t.bankTransferFields) return '';
           const bf = t.bankTransferFields;
-          const recv = bf.receivedAt || bf.submittedAt || '';
-          const recvTxt = typeof recv === 'number' ? new Date(recv).toLocaleString('ko-KR') : (recv ? String(recv) : '');
-          return `<div class="admin-ticket-ai-summary"><b>계좌이체</b>\nID: ${esc(bankReqId)} · ${esc(bf.productName || '')} · ${esc(String(bf.amount || ''))} ${esc(bf.currency || '')} · ${esc(bf.depositorName || '')} · 지급계정 ${esc(bf.provisioningEmail || t.email || '')}${recvTxt ? ` · 접수 ${esc(recvTxt)}` : ''}${bf.depositAt ? ` · 과거입금일시 ${esc(bf.depositAt)}` : ''} · ${esc(bf.status || '')}
+          const recvTxt = formatBankKstDateTime(bf.receivedAt || bf.submittedAt) || '';
+          const amtTxt = formatBankKrwAmount(bf.amount) || `${bf.amount || ''} ${bf.currency || ''}`.trim();
+          const stLabel = bankPaymentStatusLabel(bf.status) || bf.status || '';
+          return `<div class="admin-ticket-ai-summary"><b>계좌이체</b>\nID: ${esc(bankReqId)} · ${esc(bf.productName || '')} · ${esc(amtTxt)} · ${esc(bf.depositorName || '')} · 지급계정 ${esc(bf.provisioningEmail || t.email || '')}${recvTxt ? ` · 접수 ${esc(recvTxt)}` : ''}${bf.depositAt ? ` · 과거입금일시 ${esc(bf.depositAt)}` : ''} · ${esc(stLabel)}
           ${bankReqId ? `<div class="admin-ticket-reply-actions" style="margin-top:8px">
             <button type="button" class="secondary mini-btn" data-bt-ticket-act="confirm_deposit" data-bt-id="${esc(bankReqId)}">입금확인</button>
             <button type="button" class="primary mini-btn" data-bt-ticket-act="confirm_and_grant" data-bt-id="${esc(bankReqId)}">확인+지급</button>

@@ -93,12 +93,12 @@ function readForm() {
 
 function statusLabel(st) {
   return ({
-    deposit_pending: '입금 대기',
-    deposit_confirmed: '입금 확인',
+    deposit_pending: '입금 확인 대기',
+    deposit_confirmed: '입금 확인 완료',
     completed: '지급 완료',
-    grant_failed: '지급 실패',
-    unverifiable: '미확인',
-    cancelled: '취소'
+    grant_failed: '지급 처리 오류',
+    unverifiable: '입금 확인 필요',
+    cancelled: '신청 취소'
   })[st] || st || '-';
 }
 
