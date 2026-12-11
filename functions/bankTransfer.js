@@ -350,9 +350,10 @@ function lifetimeLicensePayload({ user, plan, method, memo, extra = {} }) {
 async function createBankTransferRequest(db, user, body, { loadRegionCharge }) {
   const clientRequestId = String((body && body.clientRequestId) || '').trim().slice(0, 80);
   const depositorName = String((body && body.depositorName) || '').trim().slice(0, 80);
+  // Optional legacy field only — never required. Do not treat as actual deposit time.
   const depositAtRaw = String((body && body.depositAt) || (body && body.depositDatetime) || '').trim();
   if (!depositorName) throw httpError(400, '입금자명을 입력해 주세요.', 'DEPOSITOR_REQUIRED');
-  if (!depositAtRaw) throw httpError(400, '입금 일시를 입력해 주세요.', 'DEPOSIT_AT_REQUIRED');
+  if (!user || !user.uid) throw httpError(401, '로그인이 필요합니다.', 'AUTH_REQUIRED');
 
   const { settings } = await loadSettings(db);
   // enabled:false / empty allowlist / allowMode must NOT block. Account validity only.
@@ -403,6 +404,8 @@ async function createBankTransferRequest(db, user, body, { loadRegionCharge }) {
 
   const orderRef = db.collection('orders').doc();
   const now = admin.firestore.FieldValue.serverTimestamp();
+  const receivedAtMs = Date.now();
+  const provisioningEmail = String(user.email || '').trim();
   const accountSnapshot = {
     bankName: settings.bankName,
     accountNumber: settings.accountNumber,
@@ -411,7 +414,7 @@ async function createBankTransferRequest(db, user, body, { loadRegionCharge }) {
 
   const ticketRef = db.collection('supportTickets').doc();
   const title = `계좌이체 입금 확인 · ${charged.productName}`;
-  const content = [
+  const contentLines = [
     '계좌이체 입금 확인 요청입니다.',
     '',
     `신청 ID: ${orderRef.id}`,
@@ -419,9 +422,15 @@ async function createBankTransferRequest(db, user, body, { loadRegionCharge }) {
     `금액: ${charged.amount.toLocaleString('ko-KR')} ${charged.currency}`,
     `입금 계좌: ${accountSnapshot.bankName} ${accountSnapshot.accountNumber} (${accountSnapshot.accountHolder})`,
     `입금자명: ${depositorName}`,
-    `입금 일시: ${depositAtRaw}`,
+    `지급 계정: ${provisioningEmail || '(없음)'}`,
+    `신청 접수(receivedAt): ${new Date(receivedAtMs).toISOString()}`,
     `상태: ${STATUS.DEPOSIT_PENDING}`
-  ].join('\n');
+  ];
+  // Preserve optional legacy user-entered depositAt on old clients — never label receivedAt as deposit time.
+  if (depositAtRaw) {
+    contentLines.splice(contentLines.length - 1, 0, `입금 일시(신청자 기재·참고): ${depositAtRaw}`);
+  }
+  const content = contentLines.join('\n');
 
   const batch = db.batch();
   const grantKind = charged.grantKind;
@@ -439,9 +448,18 @@ async function createBankTransferRequest(db, user, body, { loadRegionCharge }) {
     creditAmount: isCredit ? charged.creditAmount : 0,
     pricingVersion: charged.pricingVersion || 1
   };
-  batch.set(orderRef, {
+  const bankTransferDoc = {
+    ...accountSnapshot,
+    depositorName,
+    userCopySnapshot: settings.userCopyKo,
+    receivedAtMs
+  };
+  // Keep historical depositAt only when provided (legacy clients / old requests).
+  if (depositAtRaw) bankTransferDoc.depositAt = depositAtRaw;
+
+  const orderDoc = {
     uid: user.uid,
-    email: user.email || '',
+    email: provisioningEmail,
     displayName: user.displayName || user.name || '',
     provider: 'bank_transfer',
     paymentMethod: 'bank_transfer',
@@ -460,15 +478,10 @@ async function createBankTransferRequest(db, user, body, { loadRegionCharge }) {
     verificationStatus: 'awaiting_deposit',
     licenseIssued: false,
     creditsGranted: false,
-    bankTransfer: {
-      ...accountSnapshot,
-      depositorName,
-      depositAt: depositAtRaw,
-      userCopySnapshot: settings.userCopyKo
-    },
+    bankTransfer: bankTransferDoc,
     accountSnapshot,
     depositorName,
-    depositAt: depositAtRaw,
+    provisioningEmail,
     amountSnapshot: charged.amount,
     currencySnapshot: charged.currency,
     creditAmountSnapshot: isCredit ? charged.creditAmount : 0,
@@ -489,14 +502,36 @@ async function createBankTransferRequest(db, user, body, { loadRegionCharge }) {
     },
     clientRequestId: clientRequestId || null,
     supportTicketId: ticketRef.id,
+    receivedAt: now,
     createdAt: now,
     updatedAt: now,
     submittedAt: now
-  });
+  };
+  if (depositAtRaw) orderDoc.depositAt = depositAtRaw;
+  batch.set(orderRef, orderDoc);
+
+  const bankTransferFields = {
+    requestId: orderRef.id,
+    account: accountSnapshot,
+    productId: charged.productId,
+    productName: charged.productName,
+    amount: charged.amount,
+    currency: charged.currency,
+    creditAmount: isCredit ? charged.creditAmount : 0,
+    durationDays: charged.durationDays || 0,
+    productType: charged.productType,
+    grantKind,
+    depositorName,
+    provisioningEmail,
+    receivedAt: receivedAtMs,
+    submittedAt: receivedAtMs,
+    status: STATUS.DEPOSIT_PENDING
+  };
+  if (depositAtRaw) bankTransferFields.depositAt = depositAtRaw;
 
   batch.set(ticketRef, {
     uid: user.uid,
-    email: user.email || '',
+    email: provisioningEmail,
     displayName: user.displayName || user.name || '',
     category: 'bank_transfer',
     ticketType: 'bank_transfer_deposit',
@@ -511,22 +546,7 @@ async function createBankTransferRequest(db, user, body, { loadRegionCharge }) {
     conversationMode: 'waiting_human',
     linkedBankTransferRequestId: orderRef.id,
     bankTransferRequestId: orderRef.id,
-    bankTransferFields: {
-      requestId: orderRef.id,
-      account: accountSnapshot,
-      productId: charged.productId,
-      productName: charged.productName,
-      amount: charged.amount,
-      currency: charged.currency,
-      creditAmount: isCredit ? charged.creditAmount : 0,
-      durationDays: charged.durationDays || 0,
-      productType: charged.productType,
-      grantKind,
-      depositorName,
-      depositAt: depositAtRaw,
-      submittedAt: Date.now(),
-      status: STATUS.DEPOSIT_PENDING
-    },
+    bankTransferFields,
     lastMessage: content.slice(0, 120),
     lastMessageAt: now,
     lastSender: 'user',

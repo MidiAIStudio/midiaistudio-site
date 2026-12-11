@@ -124,7 +124,15 @@ async function loadList() {
       <td>${esc(r.email || r.uid || '')}</td>
       <td>${esc(r.productName || r.productId || '')}${kind ? `<br><small>${kind}</small>` : ''}</td>
       <td>${amtTxt}</td>
-      <td>${esc(r.depositorName || r.bankTransfer?.depositorName || '')}<br><small>${esc(r.depositAt || r.bankTransfer?.depositAt || '')}</small></td>
+      <td>${esc(r.depositorName || r.bankTransfer?.depositorName || '')}<br><small>${esc((() => {
+        const recv = r.receivedAt || r.submittedAt || r.createdAt || r.bankTransfer?.receivedAtMs;
+        if (recv && typeof recv === 'object' && recv.seconds != null) {
+          return new Date(recv.seconds * 1000).toLocaleString('ko-KR');
+        }
+        if (typeof recv === 'number') return new Date(recv).toLocaleString('ko-KR');
+        const legacy = r.depositAt || r.bankTransfer?.depositAt || '';
+        return legacy ? `과거 입금일시: ${legacy}` : '';
+      })())}</small></td>
       <td>${esc(statusLabel(r.status))}</td>
       <td class="admin-ticket-reply-actions">
         <button type="button" class="secondary mini-btn" data-bt-act="confirm_deposit" data-bt-id="${id}">입금확인</button>

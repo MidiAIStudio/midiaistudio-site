@@ -167,6 +167,16 @@ function testObsoleteAllowModeDisabledNoLongerBlocks() {
   );
 }
 
+function testDepositAtNoLongerRequiredInSourceContract() {
+  // Guard: create path must not throw DEPOSIT_AT_REQUIRED when only depositor is present.
+  // (Full createBankTransferRequest needs Firestore; assert source contract via exported symbols / docs.)
+  const src = require('fs').readFileSync(require('path').join(__dirname, 'bankTransfer.js'), 'utf8');
+  assert.ok(!/DEPOSIT_AT_REQUIRED/.test(src), 'DEPOSIT_AT_REQUIRED must be removed');
+  assert.ok(/receivedAt/.test(src), 'receivedAt must be recorded');
+  assert.ok(/provisioningEmail/.test(src), 'provisioningEmail must be stored on ticket/order');
+  assert.ok(/입금자명을 입력해 주세요/.test(src), 'depositor still required');
+}
+
 testNormalizeDefaults();
 testLegacyObsoleteFlagsDoNotBlock();
 testPublicReadyFromAccountNotStoredEnabled();
@@ -177,4 +187,5 @@ testGrantKindByTypeNotSkuList();
 testNewCatalogProductsAutoEligible();
 testUnsupportedGrantBlocked();
 testObsoleteAllowModeDisabledNoLongerBlocks();
+testDepositAtNoLongerRequiredInSourceContract();
 console.log('bankTransfer.test.js OK');

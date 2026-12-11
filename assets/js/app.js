@@ -2510,6 +2510,8 @@ function closePurchaseConfirmModal(){
   if(!wrap) return;
   wrap.classList.add('hidden');
   wrap.setAttribute('aria-hidden', 'true');
+  bankTransferModalUid = null;
+  bankTransferClientNonce = null;
   const shell = document.querySelector('.purchase-shell');
   const mount = $('purchasePayMount');
   if(shell && mount && mount.parentElement !== shell) shell.appendChild(mount);
@@ -2805,6 +2807,10 @@ function purchaseCurrency(){
 let bankTransferPublicConfig = null;
 let bankTransferConfigLoaded = false;
 let bankTransferSubmitInFlight = false;
+/** Auth uid bound when bank-transfer apply view opened — invalidate on switch/logout. */
+let bankTransferModalUid = null;
+/** Per-open client nonce for submit idempotency (not deposit datetime). */
+let bankTransferClientNonce = null;
 
 /** Public ops config — no login required (must not use auth-gated callFunctionJson). */
 async function loadBankTransferPublicConfig(){
@@ -2926,12 +2932,16 @@ function bankTransferProductSummary(){
     const productName = creditPack
       ? (creditOrderName(creditPack, 'ko') || creditPack.nameKo || creditPack.name || creditPack.productId || selectedPurchaseId || '')
       : (selectedPurchaseId || '');
+    const creditQty = packCredits(creditPack);
     return {
       productName,
       amountText: formatKrw(sale),
       listText: formatKrw(list),
       discountPct,
-      discounted
+      discounted,
+      grantKind: 'credit',
+      creditQty,
+      durationDays: 0
     };
   }
   const pass = isPassCheckout() ? selectedPassPack() : null;
@@ -2940,12 +2950,16 @@ function bankTransferProductSummary(){
     const sale = Number(pass.effectivePrice != null ? pass.effectivePrice : pass.krw || 0);
     const discountPct = Number(pass.discountPercent || 0);
     const discounted = discountPct > 0 && sale < list;
+    const durationDays = passDurationDays(pass || { productId: selectedPurchaseId });
     return {
       productName: pass.nameKo || pass.name || selectedPurchaseId || '',
       amountText: formatKrw(sale),
       listText: formatKrw(list),
       discountPct,
-      discounted
+      discounted,
+      grantKind: 'pass',
+      creditQty: 0,
+      durationDays
     };
   }
   const ctx = purchaseCheckout();
@@ -2954,51 +2968,117 @@ function bankTransferProductSummary(){
   const listText = ctx.displayList || '';
   const discountPct = Number(ctx.discount || 0);
   const discounted = discountPct > 0 && !!listText && listText !== amountText;
-  return { productName, amountText, listText, discountPct, discounted };
+  return {
+    productName,
+    amountText,
+    listText,
+    discountPct,
+    discounted,
+    grantKind: 'lifetime',
+    creditQty: 0,
+    durationDays: 0
+  };
+}
+
+/** Catalog-driven grant copy for bank modal (no hardcoded SKU amounts). */
+function bankTransferGrantNoticeText(summary){
+  const s = summary || bankTransferProductSummary();
+  const kind = s.grantKind || bankTransferGrantKindForSelectedProduct();
+  if(kind === 'credit'){
+    const n = Number(s.creditQty) || packCredits(selectedPointPack()) || 0;
+    const qty = Number.isFinite(n) ? n.toLocaleString('ko-KR') : String(n || '');
+    return `입금 후 확인을 요청해 주세요. 관리자 확인 후 현재 로그인한 계정에 ${qty} 크레딧이 지급됩니다. 신청 내역은 나의 문의에서 확인할 수 있습니다.`;
+  }
+  if(kind === 'pass'){
+    const days = Number(s.durationDays) || passDurationDays(selectedPassPack() || { productId: selectedPurchaseId }) || 0;
+    const name = String(s.productName || '').trim();
+    const label = name || `${days}일 Full 이용권`;
+    return `입금 후 확인을 요청해 주세요. 관리자 확인 후 현재 로그인한 계정에 ${label}이 지급됩니다. 신청 내역은 나의 문의에서 확인할 수 있습니다.`;
+  }
+  const lifeName = String(s.productName || 'Lifetime Full').trim() || 'Lifetime Full';
+  return `입금 후 확인을 요청해 주세요. 관리자 확인 후 현재 로그인한 계정에 ${lifeName} 이용권이 지급됩니다. 신청 내역은 나의 문의에서 확인할 수 있습니다.`;
+}
+
+function bankTransferAccountHintText(grantKind){
+  if(grantKind === 'credit') return '현재 로그인한 계정에 크레딧이 지급됩니다.';
+  return '현재 로그인한 계정에 이용권이 지급됩니다.';
+}
+
+function newBankTransferClientNonce(){
+  try{
+    if(typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'){
+      return crypto.randomUUID().replace(/-/g, '').slice(0, 16);
+    }
+  }catch(_){}
+  return `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/** Close bank apply view if login expired or account switched mid-flow. */
+function invalidateBankTransferModalOnAuth(user){
+  const wrap = $('purchaseConfirmModal');
+  if(!wrap || wrap.classList.contains('hidden')) return;
+  if(!$('bankTransferForm')) return;
+  const nextUid = user?.uid || null;
+  if(!bankTransferModalUid) return;
+  if(nextUid === bankTransferModalUid) return;
+  bankTransferModalUid = null;
+  bankTransferClientNonce = null;
+  bankTransferSubmitInFlight = false;
+  closePurchaseConfirmModal();
 }
 
 function showPurchaseBankTransferView(){
   ensurePurchaseModal();
   const body = $('purchaseModalBody');
   if(!body) return;
+  if(!currentUser){
+    bankTransferModalUid = null;
+    bankTransferClientNonce = null;
+    openPurchaseConfirmModal().catch(console.error);
+    return;
+  }
   if(!bankTransferCanApplyNow()){
     openPurchaseConfirmModal().catch(console.error);
     return;
   }
   const cfg = bankTransferPublicConfig || {};
-  const { productName, amountText, listText, discountPct, discounted } = bankTransferProductSummary();
-  const grantKind = bankTransferGrantKindForSelectedProduct();
-  const grantNoun = grantKind === 'credit' ? '크레딧' : '이용권';
-  const userCopy = String(cfg.userCopyKo || '').trim()
-    || `안내된 금액을 정확히 입금해 주세요. 입금 확인 후 관리자가 ${grantNoun}을 지급합니다. 신청만으로 즉시 지급되지 않습니다.`;
+  const summary = bankTransferProductSummary();
+  const { productName, amountText, discounted } = summary;
+  const grantKind = summary.grantKind || bankTransferGrantKindForSelectedProduct();
+  const email = String(currentUser.email || '').trim() || '(이메일 없음)';
   const amountLabel = discounted ? '입금 금액(할인)' : '입금 금액';
-  const discountRow = discounted
-    ? `<div><span>정가</span><strong>${esc(listText)}</strong></div>
-       <div><span>할인</span><strong>${esc(String(discountPct))}%</strong></div>`
-    : '';
+  const grantNotice = bankTransferGrantNoticeText(summary);
+  const accountHint = bankTransferAccountHintText(grantKind);
+  bankTransferModalUid = currentUser.uid;
+  bankTransferClientNonce = newBankTransferClientNonce();
+  const modalEl = document.querySelector('#purchaseConfirmModal .purchase-modal');
+  if(modalEl) modalEl.classList.remove('is-paypal');
   body.innerHTML = `<h3 id="purchaseModalTitle">계좌이체 신청</h3>
-    <p class="purchase-bank-note">${esc(userCopy)}</p>
-    <div class="purchase-bank-grid purchase-modal-bank-grid">
-      <div><span>상품</span><strong id="bankTransferProductName">${esc(productName)}</strong></div>
-      ${discountRow}
-      <div><span id="bankTransferAmountLabel">${esc(amountLabel)}</span><strong id="bankTransferAmount">${esc(amountText)}</strong></div>
+    <div class="purchase-bank-purchase" id="bankTransferPurchasePanel">
+      <div><span>구매 상품</span><strong id="bankTransferProductName">${esc(productName)}</strong></div>
+      <div><span id="bankTransferAmountLabel">${esc(amountLabel)}</span><strong id="bankTransferAmount" class="purchase-bank-amount">${esc(amountText)}</strong></div>
+      <div class="purchase-bank-purchase-divider" role="presentation"></div>
+      <div><span>지급 계정</span><strong id="bankTransferProvisionEmail">${esc(email)}</strong></div>
+      <p class="purchase-bank-account-hint">${esc(accountHint)}</p>
+    </div>
+    <div class="purchase-bank-official" id="bankTransferOfficialPanel">
       <div><span>은행</span><strong id="bankTransferBankName">${esc(cfg.bankName || '-')}</strong></div>
-      <div>
-        <span>계좌</span>
-        <strong id="bankTransferAccountNumber">${esc(cfg.accountNumber || '-')}</strong>
-        <button type="button" class="ghost mini-btn" data-purchase-modal="bank-copy" id="bankTransferCopyBtn">복사</button>
+      <div class="purchase-bank-account-line">
+        <span>계좌번호</span>
+        <div class="purchase-bank-account-value">
+          <strong id="bankTransferAccountNumber">${esc(cfg.accountNumber || '-')}</strong>
+          <button type="button" class="ghost mini-btn" data-purchase-modal="bank-copy" id="bankTransferCopyBtn">복사</button>
+        </div>
       </div>
       <div><span>예금주</span><strong id="bankTransferAccountHolder">${esc(cfg.accountHolder || '-')}</strong></div>
-      <div><span>결제수단</span><strong>계좌이체</strong></div>
     </div>
     <div id="bankTransferForm" class="purchase-bank-form">
-      <label>입금자명 <input id="bankTransferDepositor" type="text" maxlength="80" autocomplete="name"></label>
-      <label>입금 일시 <input id="bankTransferDepositAt" type="datetime-local"></label>
-      <p class="muted small">금액을 정확히 입금한 뒤 요청해 주세요. 관리자 입금 확인 후 ${esc(grantNoun)}이 지급됩니다.</p>
+      <label>입금자명 <input id="bankTransferDepositor" type="text" maxlength="80" autocomplete="name" placeholder="실제 송금하신 입금자명"></label>
+      <p class="purchase-bank-grant-note" id="bankTransferGrantNote">${esc(grantNotice)}</p>
       <p id="bankTransferFormMsg" class="form-msg" aria-live="polite"></p>
     </div>
     <div class="purchase-modal-actions purchase-modal-bank-actions">
-      <button type="button" class="ghost" data-purchase-modal="bank-back">결제 수단으로</button>
+      <button type="button" class="ghost" data-purchase-modal="bank-back">뒤로가기</button>
       <button type="button" class="primary" data-purchase-modal="bank-submit" id="bankTransferSubmitBtn">입금 확인 요청</button>
     </div>`;
   $('bankTransferDepositor')?.focus();
@@ -3009,13 +3089,20 @@ function updateBankTransferAmount(){
   const modalOpen = $('purchaseConfirmModal') && !$('purchaseConfirmModal').classList.contains('hidden');
   const bankForm = $('bankTransferForm');
   if(!(modalOpen && bankForm && bankTransferCanApplyNow())) return;
-  const { productName, amountText, discounted } = bankTransferProductSummary();
+  const summary = bankTransferProductSummary();
+  const { productName, amountText, discounted } = summary;
   const labelEl = $('bankTransferAmountLabel');
   const amountEl = $('bankTransferAmount');
   const productLabel = $('bankTransferProductName');
+  const noteEl = $('bankTransferGrantNote');
+  const hintEl = document.querySelector('.purchase-bank-account-hint');
   if(labelEl) labelEl.textContent = discounted ? '입금 금액(할인)' : '입금 금액';
   if(amountEl) amountEl.textContent = amountText;
   if(productLabel) productLabel.textContent = productName;
+  if(noteEl) noteEl.textContent = bankTransferGrantNoticeText(summary);
+  if(hintEl) hintEl.textContent = bankTransferAccountHintText(summary.grantKind);
+  const emailEl = $('bankTransferProvisionEmail');
+  if(emailEl && currentUser) emailEl.textContent = String(currentUser.email || '').trim() || '(이메일 없음)';
 }
 
 async function copyBankTransferAccountNumber(){
@@ -3034,6 +3121,9 @@ function bindBankTransferPurchaseUi(){
   if(!isPurchasePage || document.body.dataset.bankTransferBound === '1') return;
   document.body.dataset.bankTransferBound = '1';
   loadBankTransferPublicConfig().catch(()=>{});
+  onAuthChange((user) => {
+    invalidateBankTransferModalOnAuth(user);
+  });
   // Local/browser QA only (?bankQa=1 / #bankQa=1 / localStorage midiai_bank_qa=1).
   // Does not grant licenses or call payment charge APIs.
   const bankQaOn = (()=>{
@@ -3094,6 +3184,8 @@ function bindBankTransferPurchaseUi(){
 function renderBankTransferSuccess(result){
   const body = $('purchaseModalBody');
   if(!body) return;
+  bankTransferModalUid = null;
+  bankTransferClientNonce = null;
   const requestId = result?.requestId || result?.orderId || '';
   const ticketId = result?.ticketId || '';
   const ticketHref = ticketId
@@ -3112,8 +3204,14 @@ function renderBankTransferSuccess(result){
 async function submitBankTransferRequest(){
   if(bankTransferSubmitInFlight) return;
   if(!currentUser){
+    bankTransferModalUid = null;
+    bankTransferClientNonce = null;
     showFormMsg?.('need_login', false);
     $('loginBtn')?.click();
+    return;
+  }
+  if(bankTransferModalUid && currentUser.uid !== bankTransferModalUid){
+    invalidateBankTransferModalOnAuth(currentUser);
     return;
   }
   if(!bankTransferCanApplyNow()){
@@ -3122,21 +3220,21 @@ async function submitBankTransferRequest(){
     return;
   }
   const depositorName = String($('bankTransferDepositor')?.value || '').trim();
-  const depositAt = String($('bankTransferDepositAt')?.value || '').trim();
   const msg = $('bankTransferFormMsg');
-  if(!depositorName || !depositAt){
-    if(msg){ msg.textContent = '입금자명과 입금 일시를 입력해 주세요.'; msg.style.color = '#ff9aac'; }
+  if(!depositorName){
+    if(msg){ msg.textContent = '입금자명을 입력해 주세요.'; msg.style.color = '#ff9aac'; }
     return;
   }
   const btn = $('bankTransferSubmitBtn');
   bankTransferSubmitInFlight = true;
   if(btn) btn.disabled = true;
   try{
-    const clientRequestId = `bt_${currentUser.uid}_${selectedPurchaseId}_${depositorName}_${depositAt}`.replace(/\s+/g,'_').slice(0, 80);
+    if(!bankTransferClientNonce) bankTransferClientNonce = newBankTransferClientNonce();
+    const productKey = String(selectedPurchaseId || '').replace(/\s+/g, '_');
+    const clientRequestId = `bt_${currentUser.uid}_${productKey}_${bankTransferClientNonce}`.slice(0, 80);
     const result = await callFunctionJson('createBankTransferRequest', {
       productId: selectedPurchaseId,
       depositorName,
-      depositAt,
       clientRequestId
     });
     if(!result?.ok && !result?.requestId){
@@ -7092,8 +7190,18 @@ function ticketShell(t, detail=false, admin=false){
       ? `<div class="admin-ticket-ai-summary"><b>AI 상담 연계 요약</b>\n${esc(t.aiIntakeSummary || t.aiSummary)}${t.linkedAiSessionId ? `\n(참조 세션: ${esc(t.linkedAiSessionId)})` : ''}</div>`
       : '';
     const bankReqId = t.bankTransferFields?.requestId || t.bankTransferRequestId || t.linkedBankTransferRequestId || '';
+    const bankFields = t.bankTransferFields || {};
+    const bankReceivedRaw = bankFields.receivedAt || bankFields.submittedAt || t.createdAt || '';
+    const bankReceivedLabel = bankReceivedRaw
+      ? (typeof bankReceivedRaw === 'number'
+        ? new Date(bankReceivedRaw).toLocaleString('ko-KR')
+        : (fmtShortDate(bankReceivedRaw) || String(bankReceivedRaw)))
+      : '';
+    const bankDepositLegacy = bankFields.depositAt
+      ? `\n입금일시(신청자 기재·과거): ${esc(bankFields.depositAt)}`
+      : '';
     const bankBlock = t.bankTransferFields
-      ? `<div class="admin-ticket-ai-summary"><b>계좌이체 입금 확인</b>\n신청 ID: ${esc(bankReqId)}\n상품: ${esc(t.bankTransferFields.productName||'')} (${esc(t.bankTransferFields.productId||'')})\n금액: ${esc(String(t.bankTransferFields.amount||''))} ${esc(t.bankTransferFields.currency||'')}\n입금자: ${esc(t.bankTransferFields.depositorName||'')}\n입금일시: ${esc(t.bankTransferFields.depositAt||'')}\n상태: ${esc(t.bankTransferFields.status||'')}${admin && bankReqId ? `\n<div class="admin-ticket-reply-actions" style="margin-top:8px"><button type="button" class="secondary mini-btn" data-bt-ticket-act="confirm_deposit" data-bt-id="${esc(bankReqId)}">입금확인</button><button type="button" class="primary mini-btn" data-bt-ticket-act="confirm_and_grant" data-bt-id="${esc(bankReqId)}">확인+지급</button><button type="button" class="secondary mini-btn" data-bt-ticket-act="grant" data-bt-id="${esc(bankReqId)}">지급</button><a class="secondary mini-btn" href="./admin.html?tab=bankTransfer">계좌이체 관리</a></div>` : ''}</div>`
+      ? `<div class="admin-ticket-ai-summary"><b>계좌이체 입금 확인</b>\n신청 ID: ${esc(bankReqId)}\n상품: ${esc(bankFields.productName||'')} (${esc(bankFields.productId||'')})\n금액: ${esc(String(bankFields.amount||''))} ${esc(bankFields.currency||'')}\n입금자: ${esc(bankFields.depositorName||'')}\n지급 계정: ${esc(bankFields.provisioningEmail || t.email || '')}\n신청 접수: ${esc(bankReceivedLabel)}${bankDepositLegacy}\n상태: ${esc(bankFields.status||'')}${admin && bankReqId ? `\n<div class="admin-ticket-reply-actions" style="margin-top:8px"><button type="button" class="secondary mini-btn" data-bt-ticket-act="confirm_deposit" data-bt-id="${esc(bankReqId)}">입금확인</button><button type="button" class="primary mini-btn" data-bt-ticket-act="confirm_and_grant" data-bt-id="${esc(bankReqId)}">확인+지급</button><button type="button" class="secondary mini-btn" data-bt-ticket-act="grant" data-bt-id="${esc(bankReqId)}">지급</button><a class="secondary mini-btn" href="./admin.html?tab=bankTransfer">계좌이체 관리</a></div>` : ''}</div>`
       : '';
     return `<article class="hub-post-detail"><div class="post-card-head"><div class="post-kicker">공식 1:1 문의</div><h1>${esc(t.title||'')}</h1><div class="post-meta-grid"><span>${statusBadge(t.status,t)}</span><span><em>작성일</em><b>${esc(fmtShortDate(t.createdAt))}</b></span>${metaExtra}</div></div>${summary}${bankBlock}<div class="post-body-content hub-post-body">${nl2br(t.content||'')}</div>${ticketAttachmentsHtml(t.attachments)}${actions}<section class="hub-replies-panel" id="ticketReplies"><h3>대화</h3><div class="ticket-replies hub-reply-list" data-replies="${esc(t.id)}"></div>${form}</section></article>`;
   }
@@ -8681,7 +8789,10 @@ function renderAdminTicketTable(){
         ${(() => {
           const bankReqId = t.bankTransferFields?.requestId || t.bankTransferRequestId || t.linkedBankTransferRequestId || '';
           if(!t.bankTransferFields) return '';
-          return `<div class="admin-ticket-ai-summary"><b>계좌이체</b>\nID: ${esc(bankReqId)} · ${esc(t.bankTransferFields.productName || '')} · ${esc(String(t.bankTransferFields.amount || ''))} ${esc(t.bankTransferFields.currency || '')} · ${esc(t.bankTransferFields.depositorName || '')} · ${esc(t.bankTransferFields.status || '')}
+          const bf = t.bankTransferFields;
+          const recv = bf.receivedAt || bf.submittedAt || '';
+          const recvTxt = typeof recv === 'number' ? new Date(recv).toLocaleString('ko-KR') : (recv ? String(recv) : '');
+          return `<div class="admin-ticket-ai-summary"><b>계좌이체</b>\nID: ${esc(bankReqId)} · ${esc(bf.productName || '')} · ${esc(String(bf.amount || ''))} ${esc(bf.currency || '')} · ${esc(bf.depositorName || '')} · 지급계정 ${esc(bf.provisioningEmail || t.email || '')}${recvTxt ? ` · 접수 ${esc(recvTxt)}` : ''}${bf.depositAt ? ` · 과거입금일시 ${esc(bf.depositAt)}` : ''} · ${esc(bf.status || '')}
           ${bankReqId ? `<div class="admin-ticket-reply-actions" style="margin-top:8px">
             <button type="button" class="secondary mini-btn" data-bt-ticket-act="confirm_deposit" data-bt-id="${esc(bankReqId)}">입금확인</button>
             <button type="button" class="primary mini-btn" data-bt-ticket-act="confirm_and_grant" data-bt-id="${esc(bankReqId)}">확인+지급</button>
