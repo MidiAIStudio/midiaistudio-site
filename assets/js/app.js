@@ -1,7 +1,7 @@
-import { createAdminCreditRequestGuard } from './admin-credit-idempotency.js?v=seoul-fn-6';
-import { reuseCreditBalanceFlight, signinCreditRefreshAction } from './credit-balance-flight.js?v=seoul-fn-6';
+import { createAdminCreditRequestGuard } from './admin-credit-idempotency.js?v=seoul-fn-7';
+import { reuseCreditBalanceFlight, signinCreditRefreshAction } from './credit-balance-flight.js?v=seoul-fn-7';
 import { applyGuidesI18n } from './guides-i18n.js?v=20260720-drop-zone';
-import { initSupportChat, applySupportChatBranding } from './support-chat.js?v=seoul-fn-6';
+import { initSupportChat, applySupportChatBranding } from './support-chat.js?v=seoul-fn-7';
 import { initTheme, readPreference, setThemePreference } from './theme.js?v=theme-2';
 import {
   ensurePricing,

@@ -598,18 +598,37 @@ async function grantWelcomeCreditOnce(db, FieldValue, {
   });
 }
 
+async function claimWelcomeEmailSend(db, FieldValue, uid, nowMs = Date.now()) {
+  const grantRef = db.collection(GRANT_COLLECTION).doc(String(uid || ''));
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(grantRef);
+    if (!snap.exists) return { ok: false, reason: 'missing' };
+    const row = snap.data() || {};
+    if (row.emailSent === true) return { ok: false, reason: 'sent' };
+    const until = Number(row.emailClaimUntil) || 0;
+    if (until > nowMs) return { ok: false, reason: 'claimed' };
+    tx.set(grantRef, {
+      emailClaimUntil: nowMs + 120000,
+      emailClaimAt: FieldValue.serverTimestamp()
+    }, { merge: true });
+    return { ok: true };
+  });
+}
+
 async function markEmailResult(db, FieldValue, uid, { ok, error }) {
   const grantRef = db.collection(GRANT_COLLECTION).doc(uid);
   if (ok) {
     await grantRef.set({
       emailSent: true,
       emailSentAt: FieldValue.serverTimestamp(),
-      emailError: ''
+      emailError: '',
+      emailClaimUntil: 0
     }, { merge: true });
     return;
   }
   await grantRef.set({
     emailSent: false,
+    emailClaimUntil: 0,
     emailError: String(error || 'SEND_FAILED').slice(0, 300)
   }, { merge: true });
 }
@@ -799,6 +818,18 @@ async function processWelcomeForDevice(db, admin, {
         deviceFingerprint: fingerprint
       };
     }
+    const emailClaim = await claimWelcomeEmailSend(db, FieldValue, uidKey);
+    if (!emailClaim.ok) {
+      return {
+        ok: true,
+        alreadyGranted: true,
+        emailSent: emailClaim.reason === 'sent',
+        emailSkipped: emailClaim.reason === 'claimed',
+        uid: uidKey,
+        amount: Number(g.amount || 0) || 0,
+        deviceFingerprint: fingerprint
+      };
+    }
     try {
       await sendWelcomeEmail({
         sendMail,
@@ -921,6 +952,22 @@ async function processWelcomeForDevice(db, admin, {
     };
   }
 
+  const emailClaim = await claimWelcomeEmailSend(db, FieldValue, uidKey);
+  if (!emailClaim.ok) {
+    return {
+      ok: true,
+      granted: grant.granted,
+      alreadyGranted: grant.alreadyGranted || emailClaim.reason === 'sent',
+      skippedDeviceClaimed: !!grant.skippedDeviceClaimed,
+      amount: grant.amount,
+      emailSent: emailClaim.reason === 'sent',
+      emailSkipped: emailClaim.reason === 'claimed',
+      uid: uidKey,
+      balance: grant.balance,
+      deviceFingerprint: fingerprint,
+      claimedByUid: grant.claimedByUid
+    };
+  }
   try {
     await sendWelcomeEmail({
       sendMail,

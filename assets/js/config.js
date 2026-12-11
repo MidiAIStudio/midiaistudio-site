@@ -1,5 +1,5 @@
 window.MIDIAI_CONFIG = {
-  buildTag: "v127-seoul-fn-6",
+  buildTag: "v128-seoul-fn-7",
   seo: {
     // Paste Google Search Console HTML tag verification code value here
     googleSiteVerification: "",
@@ -38,6 +38,9 @@ window.MIDIAI_CONFIG = {
     "adminDeductPoints",
     "adminCreditOverview",
     "adminPointOverview",
+    "grantBulkCredits",
+    "sendAdminBulkEmail",
+    "adminScheduledEmail",
     "getWelcomeBenefitConfig",
     "saveWelcomeBenefitConfig",
     "previewWelcomeBenefitEmail",

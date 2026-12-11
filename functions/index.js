@@ -834,6 +834,7 @@ exports.adminPointOverview = dualRegionHttps(adminCreditHandlers.adminPointOverv
 // gen1 HTTPS. Already idempotent on operationId. The bulk scheduler stays in the US,
 // so this function is not copied to Seoul.
 exports.grantBulkCredits = functionsV1Https
+  .region('us-central1', 'asia-northeast3')
   .runWith({ timeoutSeconds: 60, memory: '256MB' })
   .https.onRequest(adminCreditHandlers.grantBulkCredits);
 
@@ -901,6 +902,7 @@ exports.saveWelcomeBenefitConfig = dualRegionHttps(welcomeBenefitHandlers.saveWe
 exports.previewWelcomeBenefitEmail = dualRegionHttps(welcomeBenefitHandlers.previewWelcomeBenefitEmail);
 /** Auth UID must match target; uses server-bound licenses.hwid only. */
 exports.claimSignupBonus = functionsV1Https
+  .region('us-central1', 'asia-northeast3')
   .runWith({
     secrets: [gmailUser, gmailAppPassword, signupBonusHmacSecret],
     timeoutSeconds: 120,
@@ -912,6 +914,7 @@ exports.claimSignupBonus = functionsV1Https
     return handlers.claimSignupBonus(req, res);
   });
 exports.sendAdminBulkEmail = functionsV1Https
+  .region('us-central1', 'asia-northeast3')
   .runWith({
     secrets: [gmailUser, gmailAppPassword],
     timeoutSeconds: 540,
@@ -928,6 +931,7 @@ exports.sendAdminBulkEmail = functionsV1Https
     return handlers.sendAdminBulkEmail(req, res);
   });
 exports.adminScheduledEmail = functionsV1Https
+  .region('us-central1', 'asia-northeast3')
   .runWith({ timeoutSeconds: 60, memory: '256MB' })
   .https.onRequest((req, res) => {
     const handlers = adminScheduledEmail.createHandlers({
@@ -2078,15 +2082,39 @@ exports.boardFileProxy = dualRegionHttps(async (req, res) => {
 });
 
 const { onSchedule } = require('firebase-functions/v2/scheduler');
+const { acquireSchedulerLease } = require('./schedulerLease');
+
+function schedulerOwner() {
+  return `run-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+async function claimSchedulerRun(name, leaseMs) {
+  const gate = await acquireSchedulerLease(
+    db,
+    admin.firestore.FieldValue,
+    name,
+    schedulerOwner(),
+    Date.now(),
+    leaseMs
+  );
+  if (!gate.acquire) {
+    console.log('scheduler lease held', { name, reason: gate.reason });
+  }
+  return gate.acquire === true;
+}
 
 /**
  * When a timed license reaches expiresAt, keep status active and
  * convert plan to trial (clear date bounds) instead of status=expired.
+ * Both regions stay declared. US Cloud Scheduler jobs stay paused; a redeploy
+ * enables them again. firebase.json postdeploy runs scripts/pause-us-schedulers.js.
  */
 exports.expireTimedLicenses = onSchedule({
   schedule: 'every 60 minutes',
   timeZone: 'Asia/Seoul',
+  region: ['us-central1', 'asia-northeast3'],
 }, async () => {
+  if (!(await claimSchedulerRun('expireTimedLicenses', 50 * 60 * 1000))) return null;
   const now = admin.firestore.Timestamp.now();
   let expired = 0;
   while (true) {
@@ -2133,11 +2161,12 @@ exports.expireTimedLicenses = onSchedule({
 exports.processAdminScheduledEmails = onSchedule({
   schedule: 'every 1 minutes',
   timeZone: 'Asia/Seoul',
-  region: 'us-central1',
+  region: ['us-central1', 'asia-northeast3'],
   timeoutSeconds: 540,
   memory: '256MiB',
   secrets: [gmailUser, gmailAppPassword]
 }, async () => {
+  if (!(await claimSchedulerRun('processAdminScheduledEmails', 50 * 1000))) return null;
   const bulk = adminBulkEmail.createHandlers({
     db,
     admin,
@@ -2166,10 +2195,11 @@ exports.processAdminScheduledEmails = onSchedule({
 exports.processAdminBulkCredits = onSchedule({
   schedule: 'every 1 minutes',
   timeZone: 'Asia/Seoul',
-  region: 'us-central1',
+  region: ['us-central1', 'asia-northeast3'],
   timeoutSeconds: 540,
   memory: '256MiB'
 }, async () => {
+  if (!(await claimSchedulerRun('processAdminBulkCredits', 50 * 1000))) return null;
   const out = await adminCreditHandlers.processDueBulkCreditGrants();
   console.log('processAdminBulkCredits', out);
   return null;
@@ -2188,8 +2218,10 @@ const { createLicenseIfAbsent } = require('./licenseProvision');
 /**
  * Ensure every users/{uid} has licenses/{uid} (create-if-absent only).
  * Never overwrites existing license docs — lifetime/trial/period stay intact.
+ * Seoul receipt is verified. The next deploy of this function removes the US trigger.
  */
 exports.ensureTrialLicenseOnUserWrite = functionsV1
+  .region('asia-northeast3')
   .runWith({ timeoutSeconds: 30, memory: '256MB' })
   .firestore.document('users/{uid}')
   .onWrite(async (change, context) => {
@@ -2216,6 +2248,7 @@ exports.ensureTrialLicenseOnUserWrite = functionsV1
  * A later HWID bind does not grant the same account again.
  */
 exports.onAuthUserCreatedWelcomeBenefit = functionsV1
+  .region('us-central1', 'asia-northeast3')
   .runWith({
     secrets: [gmailUser, gmailAppPassword, signupBonusHmacSecret],
     timeoutSeconds: 120,
@@ -2257,6 +2290,7 @@ exports.onAuthUserCreatedWelcomeBenefit = functionsV1
  * Server hashes HWID → deviceFingerprint; transaction claims once per device.
  */
 exports.onLicenseHwidWelcomeBenefit = functionsV1
+  .region('us-central1', 'asia-northeast3')
   .runWith({
     secrets: [gmailUser, gmailAppPassword, signupBonusHmacSecret],
     timeoutSeconds: 120,
@@ -2300,6 +2334,7 @@ exports.onLicenseHwidWelcomeBenefit = functionsV1
  * Ignores conversion/purchase ledgers and non-site origins.
  */
 exports.onCreditLedgerCreated = functionsV1
+  .region('us-central1', 'asia-northeast3')
   .runWith({ timeoutSeconds: 60, memory: '256MB' })
   .firestore.document('creditLedger/{ledgerId}')
   .onCreate(async (snap, context) => {
@@ -2327,6 +2362,7 @@ exports.onCreditLedgerCreated = functionsV1
 
 /** Credit V2 admin grant/deduct notify+audit — off Python/Node HTTP critical path. */
 exports.onCreditLedgerV2Created = functionsV1
+  .region('us-central1', 'asia-northeast3')
   .runWith({ timeoutSeconds: 60, memory: '256MB' })
   .firestore.document('creditLedgerV2/{ledgerId}')
   .onCreate(async (snap, context) => {
@@ -2356,6 +2392,7 @@ exports.onCreditLedgerV2Created = functionsV1
  * Start queued bulk credit grants as soon as the operation doc is created.
  */
 exports.onAdminBulkCreditQueued = functionsV1
+  .region('us-central1', 'asia-northeast3')
   .runWith({ timeoutSeconds: 540, memory: '256MB' })
   .firestore.document('adminBulkOperations/{opId}')
   .onCreate(async (snap, context) => {
@@ -2379,6 +2416,7 @@ exports.onAdminBulkCreditQueued = functionsV1
  * onCreate only — historical user reads, dashboard, and user updates never fire this.
  */
 exports.notifyAdminOnUserCreate = functionsV1
+  .region('us-central1', 'asia-northeast3')
   .runWith({ timeoutSeconds: 30, memory: '256MB' })
   .firestore.document('users/{uid}')
   .onCreate(async (snap, context) => {
@@ -2399,6 +2437,7 @@ exports.notifyAdminOnUserCreate = functionsV1
  * Side-effect only — never blocks the client create path.
  */
 exports.notifyAdminOnInquiryCreate = functionsV1
+  .region('us-central1', 'asia-northeast3')
   .runWith({ timeoutSeconds: 60, memory: '256MB' })
   .firestore.document('supportTickets/{ticketId}')
   .onCreate(async (snap, context) => {
@@ -2443,6 +2482,7 @@ exports.notifyAdminOnInquiryCreate = functionsV1
  * supportTickets/{ticketId}의 conversationMode가 waiting_human로 바뀔 때만 전송.
  */
 exports.notifyAdminOnHumanRequest = functionsV1
+  .region('us-central1', 'asia-northeast3')
   .runWith({ timeoutSeconds: 60, memory: '256MB' })
   .firestore.document('supportTickets/{ticketId}')
   .onUpdate(async (change, context) => {
@@ -2481,6 +2521,7 @@ exports.notifyAdminOnHumanRequest = functionsV1
  * and reconcile writes on already-paid docs must not send "신규 결제".
  */
 exports.notifyAdminOnOrderCompleted = functionsV1
+  .region('us-central1', 'asia-northeast3')
   .runWith({ timeoutSeconds: 30, memory: '256MB' })
   .firestore.document('orders/{orderId}')
   .onWrite(async (change, context) => {
@@ -2518,11 +2559,13 @@ async function onPublishedContentWrite(type, change, context) {
 }
 
 exports.notifyUsersOnAnnouncement = functionsV1
+  .region('us-central1', 'asia-northeast3')
   .runWith({ timeoutSeconds: 300, memory: '512MB' })
   .firestore.document('announcements/{postId}')
   .onWrite((change, context) => onPublishedContentWrite('notice', change, context));
 
 exports.notifyUsersOnPatchNote = functionsV1
+  .region('us-central1', 'asia-northeast3')
   .runWith({ timeoutSeconds: 300, memory: '512MB' })
   .firestore.document('patchNotes/{postId}')
   .onWrite((change, context) => onPublishedContentWrite('patch_note', change, context));
@@ -2999,8 +3042,10 @@ exports.adminCancelPortOnePayment = dualRegionHttps(async (req, res) => {
  */
 exports.reconcilePortOnePayments = onSchedule({
   schedule: 'every 12 hours',
-  timeZone: 'Asia/Seoul'
+  timeZone: 'Asia/Seoul',
+  region: ['us-central1', 'asia-northeast3']
 }, async () => {
+  if (!(await claimSchedulerRun('reconcilePortOnePayments', 11 * 60 * 60 * 1000))) return null;
   const nowMs = Date.now();
   const since = admin.firestore.Timestamp.fromDate(
     new Date(nowMs - 30 * 24 * 60 * 60 * 1000)
