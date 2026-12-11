@@ -31,7 +31,20 @@ const CHAT_BRAND = {
     panelAria: 'MidiAI AI 자동 상담',
     header: 'MidiAI AI 자동 상담',
     subtitle: '사용·요금·FAQ 안내 · 공식 1:1과 별도',
-    closeAria: '닫기'
+    closeAria: '닫기',
+    newChat: '+ 새 AI 상담',
+    placeholder: '메시지를 입력하세요...',
+    closedPlaceholder: '종료된 상담입니다. 새 문의를 시작해 주세요.',
+    welcomeLead: '안녕하세요.',
+    welcomeName: 'AI 자동 상담',
+    welcomeBody: '제품 사용·기능·요금제·구매 방법·FAQ를 안내합니다.',
+    loginNeed: '상담을 시작하려면 Google 로그인이 필요합니다.',
+    loginBtn: 'Google 로그인',
+    officialLink: '1:1 문의',
+    selectAria: '문의 선택',
+    attachAria: '첨부',
+    sendAria: '전송',
+    closedNote: '이 AI 상담은 종료되었습니다. [+ 새 AI 상담]으로 시작해 주세요.'
   },
   en: {
     fab: 'AI Assistant',
@@ -39,7 +52,20 @@ const CHAT_BRAND = {
     panelAria: 'MidiAI AI auto help',
     header: 'MidiAI AI auto help',
     subtitle: 'Usage · plans · FAQ · separate from official support',
-    closeAria: 'Close'
+    closeAria: 'Close',
+    newChat: '+ New AI chat',
+    placeholder: 'Type a message...',
+    closedPlaceholder: 'This chat is closed. Start a new one.',
+    welcomeLead: 'Hello.',
+    welcomeName: 'AI help',
+    welcomeBody: 'I can explain how to use the product, features, plans, and the FAQ.',
+    loginNeed: 'Sign in with Google to start a chat.',
+    loginBtn: 'Sign in with Google',
+    officialLink: '1:1 support',
+    selectAria: 'Select a chat',
+    attachAria: 'Attach',
+    sendAria: 'Send',
+    closedNote: 'This AI chat is closed. Use [+ New AI chat] to start again.'
   },
   ja: {
     fab: 'AIアシスタント',
@@ -47,7 +73,20 @@ const CHAT_BRAND = {
     panelAria: 'MidiAI AI自動案内',
     header: 'MidiAI AI自動案内',
     subtitle: '使い方・料金・FAQ · 公式サポートとは別',
-    closeAria: '閉じる'
+    closeAria: '閉じる',
+    newChat: '+ 新しいAI案内',
+    placeholder: 'メッセージを入力...',
+    closedPlaceholder: 'この案内は終了しています。新しく開始してください。',
+    welcomeLead: 'こんにちは。',
+    welcomeName: 'AI自動案内',
+    welcomeBody: '製品の使い方・機能・料金・FAQをご案内します。',
+    loginNeed: '案内を始めるにはGoogleログインが必要です。',
+    loginBtn: 'Googleログイン',
+    officialLink: '1:1お問い合わせ',
+    selectAria: '案内を選択',
+    attachAria: '添付',
+    sendAria: '送信',
+    closedNote: 'このAI案内は終了しました。[+ 新しいAI案内]から開始してください。'
   }
 };
 
@@ -272,16 +311,16 @@ export function initSupportChat(api){
         <button type="button" class="support-chat-x" id="supportChatClose" aria-label="${esc(t0.closeAria)}">×</button>
       </header>
       <div class="support-chat-toolbar" id="supportChatToolbar" hidden>
-        <select id="supportChatTicketSelect" aria-label="문의 선택"></select>
-        <button type="button" class="support-chat-mini" id="supportChatNew">+ 새 AI 상담</button>
+        <select id="supportChatTicketSelect" aria-label="${esc(t0.selectAria)}"></select>
+        <button type="button" class="support-chat-mini" id="supportChatNew">${esc(t0.newChat)}</button>
       </div>
       <div class="support-chat-body" id="supportChatBody"></div>
       <div class="support-chat-actions" id="supportChatActions"></div>
       <footer class="support-chat-composer">
         <input type="file" id="supportChatFiles" multiple hidden accept="image/jpeg,image/png,image/webp,image/gif,text/plain,text/csv,.log,.txt,.mid,.midi,.musicxml,.xml,.zip,application/zip,application/pdf">
-        <button type="button" class="support-chat-attach" id="supportChatAttach" aria-label="첨부">📎</button>
-        <textarea id="supportChatInput" rows="1" placeholder="메시지를 입력하세요..."></textarea>
-        <button type="button" class="support-chat-send" id="supportChatSend" aria-label="전송">➤</button>
+        <button type="button" class="support-chat-attach" id="supportChatAttach" aria-label="${esc(t0.attachAria)}">📎</button>
+        <textarea id="supportChatInput" rows="1" placeholder="${esc(t0.placeholder)}"></textarea>
+        <button type="button" class="support-chat-send" id="supportChatSend" aria-label="${esc(t0.sendAria)}">➤</button>
       </footer>
       <div class="support-chat-preview" id="supportChatPreview" hidden></div>
     </section>`;
@@ -310,6 +349,14 @@ export function initSupportChat(api){
       const sub = root.querySelector('#supportChatSub');
       if(sub && !ticketCache) sub.textContent = t.subtitle;
     }
+    const newBtn = root.querySelector('#supportChatNew');
+    if(newBtn) newBtn.textContent = t.newChat;
+    const select = root.querySelector('#supportChatTicketSelect');
+    if(select) select.setAttribute('aria-label', t.selectAria);
+    root.querySelector('#supportChatAttach')?.setAttribute('aria-label', t.attachAria);
+    root.querySelector('#supportChatSend')?.setAttribute('aria-label', t.sendAria);
+    if(input && !ticketCache) input.placeholder = t.placeholder;
+    if(root.querySelector('.support-chat-welcome')) paintWelcome();
   }
   applyBrandingLabels = () => applyLabels({ keepModeSub: !!ticketCache });
   applyLabels();
@@ -393,7 +440,8 @@ export function initSupportChat(api){
   function officialGuideHtml(){
     const lang = getLang();
     const text = OFFICIAL_GUIDE[lang] || OFFICIAL_GUIDE.ko;
-    return `${esc(text)} <a class="support-chat-link" href="${esc(officialSupportHref())}">1:1 문의</a>`;
+    const link = chatCopy(getLang).officialLink || '1:1 문의';
+    return `${esc(text)} <a class="support-chat-link" href="${esc(officialSupportHref())}">${esc(link)}</a>`;
   }
 
   function isAiSessionRow(t){
@@ -407,15 +455,16 @@ export function initSupportChat(api){
 
   function paintWelcome(){
     const user = getUser();
+    const t = chatCopy(getLang);
     body.innerHTML = `
       <div class="support-chat-welcome">
         <div class="support-chat-bubble is-ai">
           <div class="support-chat-meta"><b>MidiAI Studio AI</b></div>
-          <p>안녕하세요. <b>AI 자동 상담</b>입니다.<br>제품 사용·기능·요금제·구매 방법·FAQ를 안내합니다.<br>${officialGuideHtml()}</p>
+          <p>${esc(t.welcomeLead)} <b>${esc(t.welcomeName)}</b><br>${esc(t.welcomeBody)}<br>${officialGuideHtml()}</p>
         </div>
         ${user ? `<div class="support-chat-quick">${QUICK.map((q) =>
           `<button type="button" class="support-chat-chip" data-quick="${q.id}">${esc(q.label)}</button>`
-        ).join('')}</div>` : `<div class="support-chat-login"><p>상담을 시작하려면 Google 로그인이 필요합니다.</p><button type="button" class="support-chat-primary" id="supportChatLogin">Google 로그인</button></div>`}
+        ).join('')}</div>` : `<div class="support-chat-login"><p>${esc(t.loginNeed)}</p><button type="button" class="support-chat-primary" id="supportChatLogin">${esc(t.loginBtn)}</button></div>`}
       </div>`;
     body.querySelectorAll('[data-quick]').forEach((btn) => {
       btn.onclick = () => {
@@ -542,7 +591,7 @@ export function initSupportChat(api){
     const canEnd = !closed && mode === MODE.AI;
     actions.innerHTML = `
       ${canEnd ? `<button type="button" class="support-chat-end" id="supportChatEnd">상담 종료</button>` : ''}
-      ${closed ? `<div class="support-chat-waiting">이 AI 상담은 종료되었습니다. [+ 새 AI 상담]으로 시작해 주세요.<br>${officialGuideHtml()}</div>` : ''}
+      ${closed ? `<div class="support-chat-waiting">${esc(chatCopy(getLang).closedNote)}<br>${officialGuideHtml()}</div>` : ''}
     `;
     actions.querySelector('#supportChatEnd')?.addEventListener('click', () => closeConversation({ reason: 'user' }).catch(console.error));
 
@@ -550,7 +599,7 @@ export function initSupportChat(api){
     if(composer) composer.classList.toggle('is-disabled', closed);
     if(input){
       input.disabled = closed;
-      input.placeholder = closed ? '종료된 상담입니다. 새 문의를 시작해 주세요.' : '메시지를 입력하세요...';
+      input.placeholder = closed ? chatCopy(getLang).closedPlaceholder : chatCopy(getLang).placeholder;
     }
     root.querySelector('#supportChatSend')?.toggleAttribute('disabled', closed);
     root.querySelector('#supportChatAttach')?.toggleAttribute('disabled', closed);
@@ -612,7 +661,7 @@ export function initSupportChat(api){
       composer?.classList.remove('is-disabled');
       if(input){
         input.disabled = false;
-        input.placeholder = '메시지를 입력하세요...';
+        input.placeholder = chatCopy(getLang).placeholder;
       }
       root.querySelector('#supportChatSend')?.removeAttribute('disabled');
       root.querySelector('#supportChatAttach')?.removeAttribute('disabled');
@@ -760,7 +809,7 @@ export function initSupportChat(api){
     composer?.classList.remove('is-disabled');
     if(input){
       input.disabled = false;
-      input.placeholder = '메시지를 입력하세요...';
+      input.placeholder = chatCopy(getLang).placeholder;
     }
     root.querySelector('#supportChatSend')?.removeAttribute('disabled');
     root.querySelector('#supportChatAttach')?.removeAttribute('disabled');

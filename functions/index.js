@@ -11,6 +11,7 @@ const passEntitlement = require('./passEntitlement');
 const portoneRefundSync = require('./portoneRefundSync');
 const userNotify = require('./userNotify');
 const paypalCurrency = require('./paypalCurrency');
+const { paypalWebhookUnsignedAction } = require('./paypalWebhookGuard');
 const adminPush = require('./adminPush');
 
 const gmailUser = defineSecret('GMAIL_USER');
@@ -594,7 +595,7 @@ async function releasePurchaseLock(uid, paymentId, finalStatus = 'released') {
  * Body: { paymentId, productId? } — productId may be LIFETIME, PASS_7D/30D/90D,
  * or legacy PortOne SKU (midiai-lifetime).
  */
-exports.checkPurchaseEligibility = functions.https.onRequest(async (req, res) => {
+exports.checkPurchaseEligibility = dualRegionHttps(async (req, res) => {
   if (cors(req, res)) return;
   if (req.method !== 'POST') return res.status(405).json({ ok: false, message: 'POST only' });
   try {
@@ -693,7 +694,7 @@ exports.checkPurchaseEligibility = functions.https.onRequest(async (req, res) =>
   }
 });
 
-exports.createPurchaseQuote = functions.https.onRequest(async (req, res) => {
+exports.createPurchaseQuote = dualRegionHttps(async (req, res) => {
   if (cors(req, res)) return;
   if (req.method !== 'POST') return res.status(405).json({ ok: false, message: 'POST only' });
   try {
@@ -796,9 +797,9 @@ const creditHandlers = creditPurchase.createHandlers({
   catalogEngine,
   userNotify
 });
-exports.createCreditPurchaseQuote = functions.https.onRequest(creditHandlers.createCreditPurchaseQuote);
-exports.creditPortOnePurchase = functions.https.onRequest(creditHandlers.creditPortOnePurchase);
-exports.creditPortOnePointPurchase = functions.https.onRequest(creditHandlers.creditPortOnePurchase);
+exports.createCreditPurchaseQuote = dualRegionHttps(creditHandlers.createCreditPurchaseQuote);
+exports.creditPortOnePurchase = dualRegionHttps(creditHandlers.creditPortOnePurchase);
+exports.creditPortOnePointPurchase = dualRegionHttps(creditHandlers.creditPortOnePurchase);
 // Wallet read / ledger: Python codebase owns getCreditBalance, getPointBalance,
 // listCreditLedger, listPointLedger and the Credit V2 twins (*V2).
 // Do not re-export those names here. Admin grant/purchase write creditWalletsV2.
@@ -896,8 +897,8 @@ function createWelcomeBenefitHandlers(extra) {
 }
 const welcomeBenefitHandlers = createWelcomeBenefitHandlers();
 exports.getWelcomeBenefitConfig = dualRegionHttps(welcomeBenefitHandlers.getWelcomeBenefitConfig);
-exports.saveWelcomeBenefitConfig = functions.https.onRequest(welcomeBenefitHandlers.saveWelcomeBenefitConfig);
-exports.previewWelcomeBenefitEmail = functions.https.onRequest(welcomeBenefitHandlers.previewWelcomeBenefitEmail);
+exports.saveWelcomeBenefitConfig = dualRegionHttps(welcomeBenefitHandlers.saveWelcomeBenefitConfig);
+exports.previewWelcomeBenefitEmail = dualRegionHttps(welcomeBenefitHandlers.previewWelcomeBenefitEmail);
 /** Auth UID must match target; uses server-bound licenses.hwid only. */
 exports.claimSignupBonus = functionsV1Https
   .runWith({
@@ -943,7 +944,7 @@ exports.adminScheduledEmail = functionsV1Https
  * Release purchase lock after cancel/close (optional client call).
  * Body: { paymentId? }
  */
-exports.releasePurchaseLock = functions.https.onRequest(async (req, res) => {
+exports.releasePurchaseLock = dualRegionHttps(async (req, res) => {
   if (cors(req, res)) return;
   if (req.method !== 'POST') return res.status(405).json({ ok: false, message: 'POST only' });
   try {
@@ -957,7 +958,7 @@ exports.releasePurchaseLock = functions.https.onRequest(async (req, res) => {
   }
 });
 
-exports.createPayPalOrder = functions.https.onRequest(async (req, res) => {
+exports.createPayPalOrder = dualRegionHttps(async (req, res) => {
   if (cors(req, res)) return;
   if (req.method !== 'POST') return res.status(405).json({ ok: false, message: 'POST only' });
   try {
@@ -1084,7 +1085,7 @@ exports.createPayPalOrder = functions.https.onRequest(async (req, res) => {
   }
 });
 
-exports.capturePayPalOrder = functions.https.onRequest(async (req, res) => {
+exports.capturePayPalOrder = dualRegionHttps(async (req, res) => {
   if (cors(req, res)) return;
   if (req.method !== 'POST') return res.status(405).json({ ok: false, message: 'POST only' });
   try {
@@ -1322,7 +1323,7 @@ exports.capturePayPalOrder = functions.https.onRequest(async (req, res) => {
 // (credit PayPal). Do not alias them to license capturePayPalOrder.
 
 /** Public cached FX for catalog/admin preview. Never accepts a client rate. */
-exports.getPublicFxRate = functions.https.onRequest(async (req, res) => {
+exports.getPublicFxRate = dualRegionHttps(async (req, res) => {
   if (cors(req, res, 'GET, OPTIONS')) return;
   if (req.method !== 'GET') return res.status(405).json({ ok: false, message: 'GET only' });
   try {
@@ -1358,7 +1359,7 @@ exports.getPublicFxRate = functions.https.onRequest(async (req, res) => {
  * Body: { paymentId, productId? }
  * Auth: Bearer Firebase ID token
  */
-exports.verifyPortOnePaymentAndIssueLicense = functions.https.onRequest(async (req, res) => {
+exports.verifyPortOnePaymentAndIssueLicense = dualRegionHttps(async (req, res) => {
   if (cors(req, res)) return;
   if (req.method !== 'POST') return res.status(405).json({ ok: false, message: 'POST only' });
   let authUid = '';
@@ -1971,15 +1972,21 @@ async function verifyPayPalWebhook(req) {
   return { ok: data.verification_status === 'SUCCESS', detail: data };
 }
 
-exports.paypalWebhook = functions.https.onRequest(async (req, res) => {
+exports.paypalWebhook = dualRegionHttps(async (req, res) => {
   if (req.method !== 'POST') return res.status(405).send('POST only');
   try {
     const verification = await verifyPayPalWebhook(req);
-    if (!verification.ok) {
-      console.warn('PayPal webhook verification failed/skipped', verification);
-      if (!verification.skipped) return res.status(400).send('invalid webhook signature');
-    }
     const event = req.body || {};
+    const unsignedAction = paypalWebhookUnsignedAction(verification, event.event_type || '');
+    if (unsignedAction === 'reject-signature') {
+      console.warn('PayPal webhook signature rejected');
+      return res.status(400).send('invalid webhook signature');
+    }
+    if (unsignedAction === 'reject-unsigned-refund') {
+      console.warn('PayPal webhook unsigned refund ignored');
+      return res.status(401).send('webhook signature required');
+    }
+    if (unsignedAction === 'ignore') return res.status(200).send('ok');
     const type = event.event_type || '';
     const resource = event.resource || {};
     const captureId = resource.id || resource.supplementary_data?.related_ids?.capture_id || '';
@@ -1989,10 +1996,23 @@ exports.paypalWebhook = functions.https.onRequest(async (req, res) => {
       if (!q.empty) {
         const order = q.docs[0];
         const uid = order.data().uid;
-        await db.runTransaction(async tx => {
+        const eventId = String(event.id || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 120);
+        const applied = await db.runTransaction(async tx => {
+          if (eventId) {
+            const claimRef = db.collection('paypalWebhookEvents').doc(eventId);
+            const claimSnap = await tx.get(claimRef);
+            if (claimSnap.exists) return false;
+            tx.set(claimRef, {
+              type,
+              captureId,
+              at: admin.firestore.FieldValue.serverTimestamp()
+            });
+          }
           tx.set(order.ref, { status: 'refunded', refundEventType: type, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
           if (uid) tx.set(db.collection('licenses').doc(uid), { status: 'refunded', licensed: false, updatedAt: admin.firestore.FieldValue.serverTimestamp(), memo: `PayPal ${type}` }, { merge: true });
+          return true;
         });
+        if (!applied) return res.status(200).send('ok');
         try {
           await adminPush.maybeNotifyRefundFcm({
             paymentId: order.id,
@@ -2013,7 +2033,7 @@ exports.paypalWebhook = functions.https.onRequest(async (req, res) => {
 });
 
 // Board MIDI/file proxy — browser CORS 우회용 (미리듣기)
-exports.boardFileProxy = functions.https.onRequest(async (req, res) => {
+exports.boardFileProxy = dualRegionHttps(async (req, res) => {
   // Public board attachments: allow any browser origin
   res.set('Access-Control-Allow-Origin', '*');
   res.set('Access-Control-Allow-Methods', 'GET, OPTIONS');
@@ -2508,37 +2528,37 @@ exports.notifyUsersOnPatchNote = functionsV1
   .onWrite((change, context) => onPublishedContentWrite('patch_note', change, context));
 
 const adminPushHandlers = adminPush.createHandlers({ cors, requireAdmin });
-exports.requestAdminDeviceRegistration = functions.https.onRequest(adminPushHandlers.requestAdminDeviceRegistration);
-exports.getAdminDeviceStatus = functions.https.onRequest(adminPushHandlers.getAdminDeviceStatus);
-exports.updateAdminDeviceToken = functions.https.onRequest(adminPushHandlers.updateAdminDeviceToken);
-exports.updateAdminDeviceSettings = functions.https.onRequest(adminPushHandlers.updateAdminDeviceSettings);
-exports.sendAdminDeviceTestPush = functions.https.onRequest(adminPushHandlers.sendAdminDeviceTestPush);
-exports.unregisterAdminDevice = functions.https.onRequest(adminPushHandlers.unregisterAdminDevice);
-exports.manageAdminPush = functions.https.onRequest(adminPushHandlers.manageAdminPush);
+exports.requestAdminDeviceRegistration = dualRegionHttps(adminPushHandlers.requestAdminDeviceRegistration);
+exports.getAdminDeviceStatus = dualRegionHttps(adminPushHandlers.getAdminDeviceStatus);
+exports.updateAdminDeviceToken = dualRegionHttps(adminPushHandlers.updateAdminDeviceToken);
+exports.updateAdminDeviceSettings = dualRegionHttps(adminPushHandlers.updateAdminDeviceSettings);
+exports.sendAdminDeviceTestPush = dualRegionHttps(adminPushHandlers.sendAdminDeviceTestPush);
+exports.unregisterAdminDevice = dualRegionHttps(adminPushHandlers.unregisterAdminDevice);
+exports.manageAdminPush = dualRegionHttps(adminPushHandlers.manageAdminPush);
 
 const adminMobileDashboard = require('./adminMobileDashboard');
 const adminDashboardHandlers = adminMobileDashboard.createHandlers({ cors });
-exports.getAdminMobileDashboard = functions.https.onRequest(adminDashboardHandlers.getAdminMobileDashboard);
-exports.getAdminPaymentDetail = functions.https.onRequest(adminDashboardHandlers.getAdminPaymentDetail);
-exports.getAdminSalesReport = functions.https.onRequest(adminDashboardHandlers.getAdminSalesReport);
-exports.getAdminSettlementDashboard = functions.https.onRequest(adminDashboardHandlers.getAdminSettlementDashboard);
+exports.getAdminMobileDashboard = dualRegionHttps(adminDashboardHandlers.getAdminMobileDashboard);
+exports.getAdminPaymentDetail = dualRegionHttps(adminDashboardHandlers.getAdminPaymentDetail);
+exports.getAdminSalesReport = dualRegionHttps(adminDashboardHandlers.getAdminSalesReport);
+exports.getAdminSettlementDashboard = dualRegionHttps(adminDashboardHandlers.getAdminSettlementDashboard);
 
 const adminOps = require('./adminMobileOps');
 const adminOpsHandlers = adminOps.createHandlers({ cors });
-exports.getAdminMembers = functions.https.onRequest(adminOpsHandlers.getAdminMembers);
-exports.getAdminMemberDetail = functions.https.onRequest(adminOpsHandlers.getAdminMemberDetail);
-exports.postAdminMemberAction = functions.https.onRequest(adminOpsHandlers.postAdminMemberAction);
-exports.getAdminTickets = functions.https.onRequest(adminOpsHandlers.getAdminTickets);
-exports.getAdminTicketDetail = functions.https.onRequest(adminOpsHandlers.getAdminTicketDetail);
-exports.postAdminTicketReply = functions.https.onRequest(adminOpsHandlers.postAdminTicketReply);
-exports.getAdminAppVersion = functions.https.onRequest(adminOpsHandlers.getAdminAppVersion);
-exports.getAdminNotices = functions.https.onRequest(adminOpsHandlers.getAdminNotices);
-exports.getAdminAuditLogs = functions.https.onRequest(adminOpsHandlers.getAdminAuditLogs);
-exports.getAdminLicenseStats = functions.https.onRequest(adminOpsHandlers.getAdminLicenseStats);
+exports.getAdminMembers = dualRegionHttps(adminOpsHandlers.getAdminMembers);
+exports.getAdminMemberDetail = dualRegionHttps(adminOpsHandlers.getAdminMemberDetail);
+exports.postAdminMemberAction = dualRegionHttps(adminOpsHandlers.postAdminMemberAction);
+exports.getAdminTickets = dualRegionHttps(adminOpsHandlers.getAdminTickets);
+exports.getAdminTicketDetail = dualRegionHttps(adminOpsHandlers.getAdminTicketDetail);
+exports.postAdminTicketReply = dualRegionHttps(adminOpsHandlers.postAdminTicketReply);
+exports.getAdminAppVersion = dualRegionHttps(adminOpsHandlers.getAdminAppVersion);
+exports.getAdminNotices = dualRegionHttps(adminOpsHandlers.getAdminNotices);
+exports.getAdminAuditLogs = dualRegionHttps(adminOpsHandlers.getAdminAuditLogs);
+exports.getAdminLicenseStats = dualRegionHttps(adminOpsHandlers.getAdminLicenseStats);
 
 const adminSettlement = require('./adminSettlement');
 const adminSettlementHandlers = adminSettlement.createHandlers({ cors, requireAdmin });
-exports.manageAdminSettlementSettings = functions.https.onRequest(adminSettlementHandlers.manageAdminSettlementSettings);
+exports.manageAdminSettlementSettings = dualRegionHttps(adminSettlementHandlers.manageAdminSettlementSettings);
 
 const { recordUserAccessInfo } = require('./accessInfo');
 
@@ -2547,7 +2567,7 @@ const { recordUserAccessInfo } = require('./accessInfo');
  * Client must NOT send IP. Country is derived on the server.
  * Response never includes the raw IP.
  */
-exports.recordAccessInfo = functions.https.onRequest(async (req, res) => {
+exports.recordAccessInfo = dualRegionHttps(async (req, res) => {
   if (cors(req, res)) return;
   if (req.method !== 'POST') return res.status(405).json({ ok: false, message: 'POST only' });
   try {
@@ -2574,17 +2594,25 @@ const { createSupportAiHandlers } = require('./supportAi');
 const supportAiHandlers = createSupportAiHandlers({ db, cors, requireUser });
 exports.supportAiReply = onRequestV2(
   {
+    region: ['us-central1', 'asia-northeast3'],
     secrets: [openaiApiKey, githubSupportAiToken],
     timeoutSeconds: 60,
-    memory: '256MiB'
+    memory: '256MiB',
+    cpu: 1,
+    concurrency: 80,
+    invoker: 'public'
   },
   supportAiHandlers.supportAiReply
 );
 exports.supportAiHandoffSummary = onRequestV2(
   {
+    region: ['us-central1', 'asia-northeast3'],
     secrets: [openaiApiKey],
     timeoutSeconds: 60,
-    memory: '256MiB'
+    memory: '256MiB',
+    cpu: 1,
+    concurrency: 80,
+    invoker: 'public'
   },
   supportAiHandlers.supportAiHandoffSummary
 );
@@ -2597,9 +2625,12 @@ const supportOfficialHandlers = createSupportOfficialHandlers({
 });
 exports.supportCreateOfficialFromAi = onRequestV2(
   {
+    region: ['us-central1', 'asia-northeast3'],
     secrets: [openaiApiKey],
     timeoutSeconds: 60,
     memory: '256MiB',
+    cpu: 1,
+    concurrency: 80,
     invoker: 'public'
   },
   supportOfficialHandlers.supportCreateOfficialFromAi
@@ -2609,8 +2640,11 @@ const { createSupportCloseHandlers } = require('./supportTicketClose');
 const supportCloseHandlers = createSupportCloseHandlers({ db, cors, requireUser });
 exports.supportCloseTicket = onRequestV2(
   {
+    region: ['us-central1', 'asia-northeast3'],
     timeoutSeconds: 60,
     memory: '256MiB',
+    cpu: 1,
+    concurrency: 80,
     invoker: 'public'
   },
   supportCloseHandlers.supportCloseTicket
@@ -2644,7 +2678,7 @@ exports.manageBankTransferAdmin = bankTransferHttps(bankTransferHandlers.manageB
  * PortOne webhook. Signature is checked when PORTONE_WEBHOOK_SECRET is set.
  * Payment status is always re-fetched from PortOne — the body is never trusted.
  */
-exports.portoneWebhook = functions.https.onRequest(async (req, res) => {
+exports.portoneWebhook = dualRegionHttps(async (req, res) => {
   if (req.method === 'OPTIONS') return res.status(204).send('');
   if (req.method !== 'POST') return res.status(405).send('POST only');
   try {
@@ -2691,7 +2725,7 @@ exports.portoneWebhook = functions.https.onRequest(async (req, res) => {
  * Admin: re-fetch PortOne payment and sync order / credit / license revoke.
  * Client cannot send secret, amount, uid, or status overrides.
  */
-exports.syncPortOnePaymentStatus = functions.https.onRequest(async (req, res) => {
+exports.syncPortOnePaymentStatus = dualRegionHttps(async (req, res) => {
   if (cors(req, res)) return;
   if (req.method !== 'POST') return res.status(405).json({ ok: false, message: 'POST only' });
   try {
@@ -2716,7 +2750,7 @@ exports.syncPortOnePaymentStatus = functions.https.onRequest(async (req, res) =>
  * Body: { paymentId, reason? } only — amount/uid/product from server + PortOne.
  * Then runs the same applyPortOneRefundSync pipeline as webhook/manual sync.
  */
-exports.adminCancelPortOnePayment = functions.https.onRequest(async (req, res) => {
+exports.adminCancelPortOnePayment = dualRegionHttps(async (req, res) => {
   if (cors(req, res)) return;
   if (req.method !== 'POST') return res.status(405).json({ ok: false, message: 'POST only' });
   try {

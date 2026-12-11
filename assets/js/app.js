@@ -1,6 +1,7 @@
-import { createAdminCreditRequestGuard } from './admin-credit-idempotency.js?v=seoul-fn-3';
+import { createAdminCreditRequestGuard } from './admin-credit-idempotency.js?v=seoul-fn-6';
+import { reuseCreditBalanceFlight, signinCreditRefreshAction } from './credit-balance-flight.js?v=seoul-fn-6';
 import { applyGuidesI18n } from './guides-i18n.js?v=20260720-drop-zone';
-import { initSupportChat, applySupportChatBranding } from './support-chat.js?v=bank-final-1';
+import { initSupportChat, applySupportChatBranding } from './support-chat.js?v=seoul-fn-6';
 import { initTheme, readPreference, setThemePreference } from './theme.js?v=theme-2';
 import {
   ensurePricing,
@@ -4030,6 +4031,7 @@ function setAuthUiSignedOut(){
   updateTicketUnreadBadges(0);
   updateAdminTicketUnreadBadges(0);
   stopUserNotifications();
+  stopOwnCreditWallet();
   setNotifyBellVisible(false);
   updateTopbarLicensePeriod(null);
   pendingTicketOpenId = '';
@@ -4448,6 +4450,10 @@ let creditAccountState = {
   fetchSeq: 0
 };
 let creditFocusAt = 0;
+let creditBalanceFlight = null;
+let creditWalletUnsub = null;
+let creditWalletUid = '';
+let creditWalletRev = 0;
 
 function emptyCreditState(){
   return { uid:'', balance:null, items:null, nextPageToken:'', fetchedAt:0, error:false, loading:false, fetchSeq:0 };
@@ -4488,8 +4494,55 @@ function applyOwnCreditBalance(nextBalance, { source='', seq=null }={}){
 
 function resetCreditAccountState(){
   creditAccountState = emptyCreditState();
+  creditBalanceFlight = null;
   closeCreditHistoryModal();
   paintProfileCreditStrip();
+}
+
+function stopOwnCreditWallet(){
+  if(typeof creditWalletUnsub === 'function'){
+    try{ creditWalletUnsub(); }catch(_){}
+  }
+  creditWalletUnsub = null;
+  creditWalletUid = '';
+  creditWalletRev += 1;
+}
+
+function listenOwnCreditWallet(uid){
+  const target = String(uid || '');
+  if(creditWalletUnsub && creditWalletUid === target) return;
+  stopOwnCreditWallet();
+  if(!target || !db || !firestoreApi || typeof firestoreApi.doc !== 'function' || typeof firestoreApi.onSnapshot !== 'function') return;
+  const {doc, onSnapshot} = firestoreApi;
+  creditWalletUid = target;
+  const ref = doc(db, 'creditWalletsV2', target);
+  creditWalletUnsub = onSnapshot(ref, (snap)=>{
+    if(!currentUser || currentUser.uid !== target) return;
+    const data = snap.exists() ? (snap.data() || {}) : {};
+    const raw = Number(data.balance);
+    const bal = Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 0;
+    creditWalletRev += 1;
+    if(!applyOwnCreditBalance(bal, { source: 'wallet-snapshot' })) return;
+    paintProfileCreditStrip();
+    if(isPurchasePage) renderPurchaseTrialRow();
+    if($('accountMeta')) paintAccountCreditPanel();
+  }, (err)=>{
+    console.warn('credit wallet snapshot', err && err.code ? err.code : err);
+  });
+}
+
+async function fetchOwnCreditBalanceShared(freshToken){
+  const uid = currentUser && currentUser.uid;
+  if(!uid) throw new Error('need_login');
+  if(reuseCreditBalanceFlight(creditBalanceFlight, uid)) return creditBalanceFlight.promise;
+  const promise = fetchOwnCreditBalance(freshToken);
+  const flight = { uid, promise };
+  creditBalanceFlight = flight;
+  try{
+    return await promise;
+  }finally{
+    if(creditBalanceFlight === flight) creditBalanceFlight = null;
+  }
 }
 
 function currentAccountIsLifetime(){
@@ -4792,14 +4845,30 @@ async function refreshOwnCredits({ freshToken=false, ledger=false, reason='' }={
     paintProfileCreditStrip();
   }
   creditAccountState.uid = uid;
+  const signinAction = signinCreditRefreshAction({
+    reason,
+    flightUid: creditBalanceFlight && creditBalanceFlight.uid,
+    uid,
+    fetchedAt: creditAccountState.fetchedAt,
+    now: Date.now(),
+    balance: creditAccountState.balance
+  });
+  if(signinAction === 'join'){
+    try{ await creditBalanceFlight.promise; }catch(_){}
+    return;
+  }
+  if(signinAction === 'recent') return;
   creditAccountState.fetchSeq = Number(creditAccountState.fetchSeq || 0) + 1;
   const mySeq = creditAccountState.fetchSeq;
+  const walletRev = creditWalletRev;
   creditAccountState.loading = true;
   if(isPurchasePage) renderPurchaseTrialRow();
   try{
-    const bal = await fetchOwnCreditBalance(freshToken);
+    const bal = await fetchOwnCreditBalanceShared(freshToken);
     if(!currentUser || currentUser.uid !== uid) return;
-    if(!applyOwnCreditBalance(bal, { source: reason || 'refresh', seq: mySeq })) return;
+    if(creditWalletRev === walletRev){
+      applyOwnCreditBalance(bal, { source: reason || 'refresh', seq: mySeq });
+    }
     if(ledger){
       try{
         const data = await fetchOwnCreditLedger({ limit: 10, freshToken: false });
@@ -5025,6 +5094,7 @@ async function setAuthUiSignedIn(user){
   }
   currentUser=user;
   creditAccountState.uid = user.uid;
+  listenOwnCreditWallet(user.uid);
   creditAccountState.balance = null;
   creditAccountState.items = null;
   creditAccountState.error = false;
@@ -5182,7 +5252,7 @@ function recordAccessInfoQuiet(){
   if(!currentUser || !uid || !shouldRecordAccessInfoClient(uid)) return;
   (async ()=>{
     try{
-      const base = String(CONFIG.functionsBaseUrl || '').replace(/\/$/, '');
+      const base = String((CONFIG.functionsBaseFor && CONFIG.functionsBaseFor('recordAccessInfo')) || CONFIG.functionsBaseUrl || '').replace(/\/$/, '');
       if(!base || base.includes('PASTE_')) return;
       const token = await currentUser.getIdToken();
       const res = await fetch(`${base}/recordAccessInfo`, {
@@ -5393,7 +5463,7 @@ function isGuideCmsListPath(){
 }
 async function refreshPublicFxRate(){
   try{
-    const base = String(CONFIG.functionsBaseUrl || '').replace(/\/$/, '');
+    const base = String((CONFIG.functionsBaseFor && CONFIG.functionsBaseFor('getPublicFxRate')) || CONFIG.functionsBaseUrl || '').replace(/\/$/, '');
     if(!base || base.includes('PASTE_')) return null;
     const res = await fetch(`${base}/getPublicFxRate`);
     const data = await res.json().catch(()=>({}));
@@ -5406,7 +5476,13 @@ async function refreshPublicFxRate(){
   }
   return null;
 }
-async function refreshPricingUi(){
+let pricingUiFlight = null;
+function refreshPricingUi(){
+  if(pricingUiFlight) return pricingUiFlight;
+  pricingUiFlight = refreshPricingUiNow().finally(() => { pricingUiFlight = null; });
+  return pricingUiFlight;
+}
+async function refreshPricingUiNow(){
   if(!db || !firestoreApi) return;
   try{
     await refreshPublicFxRate();
@@ -14914,7 +14990,7 @@ async function boardMidiBytes(path, url){
     p,
     new Promise((_,rej)=>setTimeout(()=>rej(new Error('MIDI 로드 시간 초과')), ms))
   ]);
-  const base = String(CONFIG.functionsBaseUrl || '').replace(/\/$/, '');
+  const base = String((CONFIG.functionsBaseFor && CONFIG.functionsBaseFor('boardFileProxy')) || CONFIG.functionsBaseUrl || '').replace(/\/$/, '');
   // 1) Cloud Function proxy (CORS-safe)
   if(tryPath && base && !base.includes('PASTE_')){
     try{

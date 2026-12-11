@@ -1,5 +1,5 @@
 window.MIDIAI_CONFIG = {
-  buildTag: "v124-seoul-fn-3",
+  buildTag: "v127-seoul-fn-6",
   seo: {
     // Paste Google Search Console HTML tag verification code value here
     googleSiteVerification: "",
@@ -38,7 +38,27 @@ window.MIDIAI_CONFIG = {
     "adminDeductPoints",
     "adminCreditOverview",
     "adminPointOverview",
-    "getWelcomeBenefitConfig"
+    "getWelcomeBenefitConfig",
+    "saveWelcomeBenefitConfig",
+    "previewWelcomeBenefitEmail",
+    "recordAccessInfo",
+    "boardFileProxy",
+    "getPublicFxRate",
+    "supportAiReply",
+    "supportAiHandoffSummary",
+    "supportCreateOfficialFromAi",
+    "supportCloseTicket",
+    "checkPurchaseEligibility",
+    "createPurchaseQuote",
+    "createCreditPurchaseQuote",
+    "creditPortOnePurchase",
+    "creditPortOnePointPurchase",
+    "releasePurchaseLock",
+    "createPayPalOrder",
+    "capturePayPalOrder",
+    "verifyPortOnePaymentAndIssueLicense",
+    "syncPortOnePaymentStatus",
+    "adminCancelPortOnePayment"
   ],
   functionsBaseFor(name) {
     const listed = Array.isArray(this.seoulFunctionNames) && this.seoulFunctionNames.indexOf(name) !== -1;

@@ -102,7 +102,11 @@ let reorderStatusTimer = null;
 function $(id) { return document.getElementById(id); }
 
 function functionsBaseUrl() {
-  return String((window.MIDIAI_CONFIG || window.MIDIAI_CONFIG || {}).functionsBaseUrl || '').replace(/\/$/, '');
+  const cfg = window.MIDIAI_CONFIG || {};
+  const picked = typeof cfg.functionsBaseFor === 'function'
+    ? cfg.functionsBaseFor('getPublicFxRate')
+    : cfg.functionsBaseUrl;
+  return String(picked || '').replace(/\/$/, '');
 }
 
 function formatFxStamp(iso) {
