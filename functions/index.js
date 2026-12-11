@@ -9,6 +9,7 @@ const catalogEngine = require('./catalogEngine');
 const fxRate = require('./fxRate');
 const passEntitlement = require('./passEntitlement');
 const portoneRefundSync = require('./portoneRefundSync');
+const paypalCreditRefund = require('./paypalCreditRefund');
 const userNotify = require('./userNotify');
 const paypalCurrency = require('./paypalCurrency');
 const { paypalWebhookUnsignedAction } = require('./paypalWebhookGuard');
@@ -1993,37 +1994,84 @@ exports.paypalWebhook = dualRegionHttps(async (req, res) => {
     }
     if (unsignedAction === 'ignore') return res.status(200).send('ok');
     const type = event.event_type || '';
-    const resource = event.resource || {};
-    const captureId = resource.id || resource.supplementary_data?.related_ids?.capture_id || '';
+    const captureId = paypalCreditRefund.paypalCaptureIdFromEvent(event);
 
     if (['PAYMENT.CAPTURE.REFUNDED', 'PAYMENT.CAPTURE.REVERSED'].includes(type)) {
+      if (!captureId) return res.status(200).send('ok');
       const q = await db.collection('orders').where('paypalCaptureId', '==', captureId).limit(1).get();
       if (!q.empty) {
         const order = q.docs[0];
-        const uid = order.data().uid;
+        const orderData = order.data() || {};
+        const uid = orderData.uid;
+        const creditOrder = paypalCreditRefund.isPayPalCreditOrder(orderData);
+        let confirmed = null;
+        if (creditOrder) {
+          const accessToken = await paypalAccessToken();
+          const remote = await fetch(`${paypalBaseUrl()}/v2/checkout/orders/${encodeURIComponent(order.id)}`, {
+            headers: { Authorization: `Bearer ${accessToken}` }
+          });
+          const body = await remote.json().catch(() => ({}));
+          if (!remote.ok) return res.status(502).send('paypal order lookup failed');
+          confirmed = paypalCreditRefund.parsePayPalOrderRefund(body, {
+            reversed: type === 'PAYMENT.CAPTURE.REVERSED'
+          });
+          if (!(confirmed.refunded > 0) && !confirmed.isFullCancel) return res.status(200).send('ok');
+        }
         const eventId = String(event.id || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 120);
         const applied = await db.runTransaction(async tx => {
           if (eventId) {
             const claimRef = db.collection('paypalWebhookEvents').doc(eventId);
             const claimSnap = await tx.get(claimRef);
-            if (claimSnap.exists) return false;
+            if (claimSnap.exists) return { ok: false };
             tx.set(claimRef, {
               type,
               captureId,
               at: admin.firestore.FieldValue.serverTimestamp()
             });
           }
+          if (creditOrder && confirmed) {
+            const purchaseRef = db.collection('creditPurchases').doc(order.id);
+            const purchaseSnap = await tx.get(purchaseRef);
+            const purchase = purchaseSnap.exists ? (purchaseSnap.data() || {}) : orderData;
+            const originalAmount = confirmed.total > 0 ? confirmed.total : Number(purchase.amount || orderData.amount || 0);
+            const reclaimed = await portoneRefundSync.reclaimCreditsForPurchase(tx, db, admin.firestore.FieldValue, {
+              uid,
+              purchase,
+              originalAmount,
+              refundedAmount: confirmed.refunded,
+              isFullCancel: confirmed.isFullCancel,
+              paymentId: order.id,
+              ledgerBase: 'refund_pp_' + (eventId || order.id)
+            });
+            const ent = reclaimed.entitlement;
+            const patch = {
+              status: confirmed.isFullCancel ? 'refunded' : 'partially_refunded',
+              refundEventType: type,
+              refundedAmount: confirmed.refunded,
+              cancelledAmount: confirmed.refunded,
+              paidAmount: confirmed.paid,
+              creditsReclaimStatus: ent.action,
+              creditsReclaimReason: ent.reason || '',
+              creditsReclaimTarget: ent.target || 0,
+              creditsReclaimShortfall: ent.action === 'review' ? (ent.requested || 0) : 0,
+              updatedAt: admin.firestore.FieldValue.serverTimestamp()
+            };
+            if (ent.reclaim) patch.creditsReclaimed = admin.firestore.FieldValue.increment(ent.reclaim);
+            tx.set(order.ref, patch, { merge: true });
+            if (purchaseSnap.exists) tx.set(purchaseRef, patch, { merge: true });
+            return { ok: true, status: patch.status, cancelledAmount: confirmed.refunded };
+          }
           tx.set(order.ref, { status: 'refunded', refundEventType: type, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
           if (uid) tx.set(db.collection('licenses').doc(uid), { status: 'refunded', licensed: false, updatedAt: admin.firestore.FieldValue.serverTimestamp(), memo: `PayPal ${type}` }, { merge: true });
-          return true;
+          return { ok: true, status: 'refunded', cancelledAmount: 1 };
         });
-        if (!applied) return res.status(200).send('ok');
+        if (!applied || !applied.ok) return res.status(200).send('ok');
         try {
           await adminPush.maybeNotifyRefundFcm({
             paymentId: order.id,
-            status: 'refunded',
-            cancelledAmount: 1,
-            refundEventId: type
+            status: applied.status || 'refunded',
+            cancelledAmount: applied.cancelledAmount || 1,
+            refundEventId: eventId || type
           });
         } catch (fcmErr) {
           console.warn('paypalWebhook fcm', fcmErr && fcmErr.message);
@@ -2219,7 +2267,8 @@ const { createLicenseIfAbsent } = require('./licenseProvision');
 /**
  * Ensure every users/{uid} has licenses/{uid} (create-if-absent only).
  * Never overwrites existing license docs — lifetime/trial/period stay intact.
- * Seoul receipt is verified. The next deploy of this function removes the US trigger.
+ * Seoul processed the same user writes. The US trigger is removed.
+ * Rollback: add us-central1 to the region list and deploy only this function.
  */
 exports.ensureTrialLicenseOnUserWrite = functionsV1
   .region('asia-northeast3')

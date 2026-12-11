@@ -65,10 +65,108 @@ function testCreditReclaim() {
   const idem = m.decideCreditReclaim({ grantAmount: 30, unusedBalance: 30, alreadyReclaimed: 30, isFullCancel: true });
   assert.strictEqual(idem.action, 'none');
 
-  const partial = m.decideCreditReclaim({ grantAmount: 30, unusedBalance: 30, isFullCancel: false });
-  assert.strictEqual(partial.action, 'review');
-  assert.strictEqual(partial.reason, 'partial_cancel_no_auto_reclaim');
+  const firstPartial = m.decideCreditReclaim({
+    grantAmount: 2000,
+    originalAmount: 2600,
+    refundedAmount: 1300,
+    unusedBalance: 5052,
+    alreadyReclaimed: 0,
+    isFullCancel: false
+  });
+  assert.strictEqual(firstPartial.action, 'reclaim');
+  assert.strictEqual(firstPartial.reclaim, 1000);
+  assert.strictEqual(firstPartial.target, 1000);
+
+  const secondPartial = m.decideCreditReclaim({
+    grantAmount: 2000,
+    originalAmount: 2600,
+    refundedAmount: 1950,
+    unusedBalance: 4052,
+    alreadyReclaimed: 1000,
+    isFullCancel: false
+  });
+  assert.strictEqual(secondPartial.reclaim, 500);
+
+  const afterPartialFull = m.decideCreditReclaim({
+    grantAmount: 2000,
+    originalAmount: 2600,
+    refundedAmount: 2600,
+    unusedBalance: 3552,
+    alreadyReclaimed: 1500,
+    isFullCancel: true
+  });
+  assert.strictEqual(afterPartialFull.reclaim, 500);
+
+  const duplicate = m.decideCreditReclaim({
+    grantAmount: 2000,
+    originalAmount: 2600,
+    refundedAmount: 1300,
+    unusedBalance: 4052,
+    alreadyReclaimed: 1000,
+    isFullCancel: false
+  });
+  assert.strictEqual(duplicate.action, 'none');
+  assert.strictEqual(duplicate.reclaim, 0);
+
+  const partialShort = m.decideCreditReclaim({
+    grantAmount: 2000,
+    originalAmount: 2600,
+    refundedAmount: 1300,
+    unusedBalance: 100,
+    alreadyReclaimed: 0,
+    isFullCancel: false
+  });
+  assert.strictEqual(partialShort.action, 'review');
+  assert.strictEqual(partialShort.reclaim, 0);
+  assert.strictEqual(partialShort.requested, 1000);
+
+  const remainder = m.decideCreditReclaim({
+    grantAmount: 2000,
+    originalAmount: 2600,
+    refundedAmount: 2600,
+    unusedBalance: 5052,
+    alreadyReclaimed: 1,
+    isFullCancel: true
+  });
+  assert.strictEqual(remainder.action, 'reclaim');
+  assert.strictEqual(remainder.reclaim, 1999);
+
+  const settledReplay = m.settledCreditCatchupBlocked({
+    newEventCount: 0,
+    creditsReclaimed: 1,
+    creditsReclaimStatus: 'reclaim',
+    proposedReclaim: remainder.reclaim
+  });
+  assert.strictEqual(settledReplay, true);
+  const nextPartial = m.settledCreditCatchupBlocked({
+    newEventCount: 1,
+    creditsReclaimed: 1000,
+    creditsReclaimStatus: 'reclaim',
+    proposedReclaim: 500
+  });
+  assert.strictEqual(nextPartial, false);
+  const reviewRetry = m.settledCreditCatchupBlocked({
+    newEventCount: 0,
+    creditsReclaimed: 0,
+    creditsReclaimStatus: 'review',
+    proposedReclaim: 1000
+  });
+  assert.strictEqual(reviewRetry, false);
   console.log('ok credit reclaim');
+}
+
+function testCreditGrantAmount() {
+  assert.strictEqual(m.creditGrantFromOrder({
+    productId: 'CREDIT_2000',
+    creditAmount: 2000,
+    creditsGranted: true
+  }), 2000);
+  assert.strictEqual(m.creditGrantFromOrder({
+    productId: 'CREDIT_2000',
+    creditsGranted: true
+  }), 2000);
+  assert.strictEqual(m.creditGrantFromOrder({ creditsGranted: 30 }), 30);
+  console.log('ok credit grant amount');
 }
 
 function testLicenseRevoke() {
@@ -213,12 +311,32 @@ function testReconcileFilter() {
     paypalOrderId: 'P',
     status: 'completed'
   }), false);
+  assert.strictEqual(m.shouldReconcileOrder({
+    provider: 'portone',
+    status: 'cancelled',
+    plan: 'credits',
+    productId: 'CREDIT_2000',
+    creditAmount: 2000,
+    creditsReclaimed: 1,
+    creditsReclaimStatus: 'reclaim',
+    licenseIssued: true
+  }), false);
+  assert.strictEqual(m.shouldReconcileOrder({
+    provider: 'portone',
+    status: 'partially_refunded',
+    plan: 'credits',
+    productId: 'CREDIT_2000',
+    creditAmount: 2000,
+    creditsReclaimed: 1000,
+    creditsReclaimStatus: 'reclaim'
+  }), true);
   console.log('ok reconcile filter');
 }
 
 testAmounts();
 testStatusMap();
 testCreditReclaim();
+testCreditGrantAmount();
 testLicenseRevoke();
 testProductDetect();
 testWebhookExtract();

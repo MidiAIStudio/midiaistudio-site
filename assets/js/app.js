@@ -1,7 +1,18 @@
-import { createAdminCreditRequestGuard } from './admin-credit-idempotency.js?v=seoul-fn-7';
-import { reuseCreditBalanceFlight, signinCreditRefreshAction } from './credit-balance-flight.js?v=seoul-fn-7';
+import {
+  accountOrderWhenMs as accountOrderWhenMsView,
+  accountOrderVisible as accountOrderVisibleView,
+  accountOrderProductLabel as accountOrderProductLabelView,
+  accountOrderAmountLabel as accountOrderAmountLabelView,
+  accountOrderMethodLabel as accountOrderMethodLabelView,
+  accountOrderStatusInfo as accountOrderStatusInfoView,
+  accountOrderReclaimNote as accountOrderReclaimNoteView,
+  accountOrderRefundNote as accountOrderRefundNoteView,
+  mergeAccountOrders
+} from './account-order-view.js?v=seoul-fn-8';
+import { createAdminCreditRequestGuard } from './admin-credit-idempotency.js?v=seoul-fn-8';
+import { reuseCreditBalanceFlight, signinCreditRefreshAction } from './credit-balance-flight.js?v=seoul-fn-8';
 import { applyGuidesI18n } from './guides-i18n.js?v=20260720-drop-zone';
-import { initSupportChat, applySupportChatBranding } from './support-chat.js?v=seoul-fn-7';
+import { initSupportChat, applySupportChatBranding } from './support-chat.js?v=seoul-fn-8';
 import { initTheme, readPreference, setThemePreference } from './theme.js?v=theme-2';
 import {
   ensurePricing,
@@ -4133,79 +4144,43 @@ function resetAccountOrders(){
 }
 
 function accountOrderWhenMs(o){
-  return licenseTsMs(o?.completedAt || o?.verifiedAt || o?.issuedAt || o?.createdAt || o?.updatedAt);
+  return accountOrderWhenMsView(o);
+}
+
+function accountUi(ko, en, ja){
+  return lang==='en' ? en : lang==='ja' ? ja : ko;
 }
 
 function accountOrderVisible(o){
-  const s=String(o?.status||'').toLowerCase();
-  if(s==='created' || s==='open') return false;
-  return true;
+  return accountOrderVisibleView(o);
 }
 
 function accountOrderProductLabel(o){
-  const pid=String(o?.productId || o?.productDocId || '').trim().toUpperCase();
-  if(pid==='PASS_7D' || pid==='PASS_7D' || pid==='PASS_7DAY') return lang==='en'?'7-Day Full':lang==='ja'?'7日 Full':'7일 Full';
-  if(pid==='PASS_30D' || pid==='PASS_30D') return lang==='en'?'30-Day Full':lang==='ja'?'30日 Full':'30일 Full';
-  if(pid==='PASS_90D' || pid==='PASS_90D') return lang==='en'?'90-Day Full':lang==='ja'?'90日 Full':'90일 Full';
-  if(pid==='LIFETIME' || pid.includes('LIFETIME')) return 'Lifetime Full';
-  const named=o?.productName || o?.orderName || o?.plan;
-  if(named) return String(named);
-  const plan=String(o?.plan||'').toLowerCase();
-  if(plan==='lifetime') return 'Lifetime Full';
-  if(plan==='period') return lang==='en'?'Full Pass':lang==='ja'?'期間 Full':'기간 Full';
-  return lang==='en'?'License':lang==='ja'?'ライセンス':'라이선스';
+  return accountOrderProductLabelView(o, lang);
 }
 
 function accountOrderAmountLabel(o){
-  if(o?.amount==null || o?.amount==='') return '-';
-  const n=Number(o.amount);
-  const cur=String(o.currency||'KRW').toUpperCase();
-  if(!Number.isFinite(n)) return String(o.amount);
-  if(cur==='KRW' || cur==='원') return `${Math.round(n).toLocaleString('ko-KR')}원`;
-  if(cur==='USD') return `$${n.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}`;
-  return `${n.toLocaleString()} ${cur}`;
+  return accountOrderAmountLabelView(o);
 }
 
 function accountOrderMethodLabel(o){
-  const raw=String(o?.paymentMethod || o?.provider || o?.method || '').toLowerCase();
-  if(raw.includes('kakao')) return lang==='en'?'Kakao Pay':lang==='ja'?'Kakao Pay':'카카오페이';
-  if(raw.includes('paypal')) return 'PayPal';
-  if(raw.includes('inicis') || raw==='card') return lang==='en'?'Card':lang==='ja'?'カード':'카드';
-  if(raw.includes('bank') || raw.includes('계좌')) return lang==='en'?'Bank transfer':lang==='ja'?'銀行振込':'계좌입금';
-  if(raw==='admin' || raw==='manual') return lang==='en'?'Admin grant':lang==='ja'?'管理者付与':'관리자 지급';
-  if(raw==='portone') return lang==='en'?'Kakao Pay':lang==='ja'?'Kakao Pay':'카카오페이';
-  const fallback=o?.paymentMethod || o?.provider || o?.method;
-  return fallback ? String(fallback) : '-';
+  return accountOrderMethodLabelView(o, lang);
 }
 
 function accountOrderStatusInfo(o){
-  const s=String(o?.status||'').toLowerCase();
-  if(s==='completed' || s==='paid' || s==='verified'){
-    return { key:'paid', label: lang==='en'?'Paid':lang==='ja'?'支払済み':'결제완료' };
-  }
-  if(s==='refund_review_required'){
-    return { key:'review', label: lang==='en'?'Refund review':lang==='ja'?'返金確認':'환불검토필요' };
-  }
-  if(s==='partially_refunded'){
-    return { key:'refund', label: lang==='en'?'Partial refund':lang==='ja'?'一部返金':'부분환불' };
-  }
-  if(s==='refunded' || s==='duplicate_refunded' || s.includes('refund')){
-    return { key:'refund', label: lang==='en'?'Refunded':lang==='ja'?'返金':'전액환불' };
-  }
-  if(s==='cancelled' || s==='canceled'){
-    return { key:'refund', label: lang==='en'?'Canceled':lang==='ja'?'キャンセル':'취소' };
-  }
-  if(s==='failed'){
-    return { key:'failed', label: lang==='en'?'Failed':lang==='ja'?'失敗':'실패' };
-  }
-  if(s==='pending' || s==='created' || s==='open'){
-    return { key:'pending', label: lang==='en'?'Pending':lang==='ja'?'処理中':'대기' };
-  }
-  return { key:'other', label: o?.status ? String(o.status) : '-' };
+  return accountOrderStatusInfoView(o, lang);
+}
+
+function accountOrderReclaimNote(o){
+  return accountOrderReclaimNoteView(o, lang);
+}
+
+function accountOrderRefundNote(o){
+  return accountOrderRefundNoteView(o, lang);
 }
 
 function accountOrdersCardHtml(){
-  const title = 'Payment history';
+  const title = accountUi('결제 내역','Payment history','支払い履歴');
   const count = accountOrdersStatus==='ok' && accountOrderRows.length
     ? `<span class="account-orders-count">${accountOrderRows.length}${lang==='en'?' receipts':lang==='ja'?'件':'건'}</span>`
     : '';
@@ -4232,6 +4207,8 @@ function accountOrdersCardHtml(){
         <div class="account-order-side">
           <strong>${esc(accountOrderAmountLabel(o))}</strong>
           <em class="account-order-status is-${esc(st.key)}">${esc(st.label)}</em>
+          ${accountOrderRefundNote(o)?`<span class="muted small">${esc(accountOrderRefundNote(o))}</span>`:''}
+          ${accountOrderReclaimNote(o)?`<span class="muted small">${esc(accountOrderReclaimNote(o))}</span>`:''}
         </div>
       </li>`;
     }).join('')}</ul>`;
@@ -4260,15 +4237,20 @@ async function loadAccountOrders(uid){
   paintAccountOrdersPanel();
   try{
     const {collection, query, where, getDocs, limit}=firestoreApi;
-    const base=[collection(db,'orders'), where('uid','==', uid)];
-    const q = typeof limit==='function' ? query(...base, limit(40)) : query(...base);
-    const snap=await getDocs(q);
+    const collections=['orders','creditPurchases','pointPurchases'];
+    const groups=await Promise.all(collections.map(async(name)=>{
+      try{
+        const base=[collection(db,name), where('uid','==', uid)];
+        const q=typeof limit==='function' ? query(...base, limit(40)) : query(...base);
+        const snap=await getDocs(q);
+        return snap.docs.map(d=>({id:d.id, ...d.data()}));
+      }catch(err){
+        console.warn('account orders', name, err);
+        return [];
+      }
+    }));
     if(currentUser?.uid !== uid) return;
-    accountOrderRows = snap.docs
-      .map(d=>({id:d.id, ...d.data()}))
-      .filter(accountOrderVisible)
-      .sort((a,b)=>accountOrderWhenMs(b)-accountOrderWhenMs(a))
-      .slice(0, 20);
+    accountOrderRows = mergeAccountOrders(groups, 40);
     accountOrdersStatus = 'ok';
   }catch(err){
     console.warn('account orders', err);
@@ -4722,7 +4704,7 @@ function accountCreditCardHtml(){
   const buyLabel = tr('credit_buy') || (lang==='en' ? 'Buy Credits' : lang==='ja' ? 'クレジット購入' : '크레딧 충전');
   const buyHref = './purchase.html?mode=credits';
   return `<article class="hub-card account-panel account-panel-credit account-panel-full" id="accountCreditPanel">
-    <header class="account-panel-head"><span class="account-panel-icon" aria-hidden="true">◆</span><h2>Credit</h2></header>
+    <header class="account-panel-head"><span class="account-panel-icon" aria-hidden="true">◆</span><h2>${esc(accountUi('크레딧','Credit','クレジット'))}</h2></header>
     <div class="account-panel-body account-credit-body">
       <div class="account-credit-summary">
         <p class="account-credit-kicker">${esc(kicker)}</p>
@@ -4981,7 +4963,7 @@ function renderAccountDashboard(uid, d, downloadData){
     box.innerHTML = `<div class="account-dashboard-grid">
       <div class="account-login-card hub-card"><p class="muted">${esc(tr('need_login'))}</p></div>
       <article class="hub-card account-panel account-panel-account">
-        <header class="account-panel-head"><span class="account-panel-icon" aria-hidden="true">♟</span><h2>Account</h2></header>
+        <header class="account-panel-head"><span class="account-panel-icon" aria-hidden="true">♟</span><h2>${esc(accountUi('계정','Account','アカウント'))}</h2></header>
         <div class="account-panel-body">${themePickerHtml()}</div>
       </article>
     </div>`;
@@ -5007,7 +4989,7 @@ function renderAccountDashboard(uid, d, downloadData){
   updateAccountProfileBadges(d);
 
   const licenseCard = `<article class="hub-card account-panel account-panel-license">
-    <header class="account-panel-head"><span class="account-panel-icon" aria-hidden="true">♙</span><h2>License</h2></header>
+    <header class="account-panel-head"><span class="account-panel-icon" aria-hidden="true">♙</span><h2>${esc(accountUi('이용권','License','ライセンス'))}</h2></header>
     <div class="account-panel-body">
       <p class="account-license-title is-plan-${esc(plan)}">${esc(planTitle)}</p>
       ${accountField(lang==='en'?'Role':lang==='ja'?'権限':'권한', roleLabel)}
@@ -5020,7 +5002,7 @@ function renderAccountDashboard(uid, d, downloadData){
   const themeRow = themePickerHtml();
 
   const accountCard = `<article class="hub-card account-panel account-panel-account">
-    <header class="account-panel-head"><span class="account-panel-icon" aria-hidden="true">♟</span><h2>Account</h2></header>
+    <header class="account-panel-head"><span class="account-panel-icon" aria-hidden="true">♟</span><h2>${esc(accountUi('계정','Account','アカウント'))}</h2></header>
     <div class="account-panel-body">
       ${accountField(lang==='en'?'Name':lang==='ja'?'名前':'이름', name)}
       ${accountField(lang==='en'?'Email':lang==='ja'?'メール':'이메일', email)}
@@ -5034,7 +5016,7 @@ function renderAccountDashboard(uid, d, downloadData){
   const ordersCard = accountOrdersCardHtml();
 
   const supportCard = `<article class="hub-card account-panel account-panel-support account-panel-full">
-    <header class="account-panel-head"><span class="account-panel-icon" aria-hidden="true">💬</span><h2>Support</h2></header>
+    <header class="account-panel-head"><span class="account-panel-icon" aria-hidden="true">💬</span><h2>${esc(accountUi('고객지원','Support','サポート'))}</h2></header>
     <div class="account-panel-body account-support-grid">
       <a class="account-support-link" href="./faq.html">FAQ</a>
       <a class="account-support-link" href="./support.html">${esc(contactLabel)}</a>
@@ -17338,7 +17320,7 @@ function setSiteLanguage(nextLang){
   lang = next;
   applyStaticI18n();
   applyGuidesI18n(lang);
-  if($('accountMeta') && currentUser) renderAccountDashboard(currentUser.uid, accountLicenseDoc, latestDownloadData);
+  if($('accountMeta')) renderAccountDashboard(currentUser ? currentUser.uid : '', currentUser ? accountLicenseDoc : null, currentUser ? latestDownloadData : null);
   paintProfileCreditStrip();
   try{
     document.querySelectorAll('#mainNav a[data-nav="home"]').forEach((a)=>{

@@ -2,9 +2,10 @@
  * PortOne cancel/refund sync.
  * Webhook bodies are never trusted for money or entitlements — payment is re-fetched.
  * Credit reclaim never drives wallet balance below 0.
+ * Credit refunds use the original grant and the provider-confirmed cumulative refund.
  * Period (pass) full cancel: revoke only the grant tied to this paymentId.
  * Lifetime: revoke only when license is still bound to this payment; else review.
- * Partial cancel: never auto-revoke entitlements.
+ * Partial license cancel stays in review and does not use the credit formula.
  */
 'use strict';
 
@@ -146,13 +147,23 @@ function isCreditProductId(productId) {
   return pid.startsWith('CREDIT_') || pid.startsWith('POINT_');
 }
 
+function numericCreditField(value) {
+  if (typeof value === 'boolean') return 0;
+  return num(value, 0);
+}
+
 function creditGrantFromOrder(order) {
   if (!order) return 0;
-  const direct = num(
-    order.creditsGranted ?? order.creditAmount ?? order.credits ?? order.pointsGranted ?? order.points,
-    0
-  );
-  if (direct > 0) return Math.round(direct);
+  // creditsGranted is a boolean on V2 purchases. Do not treat true as 1 credit.
+  const fields = ['creditAmount', 'credits', 'pointsGranted', 'points'];
+  for (const key of fields) {
+    const amount = numericCreditField(order[key]);
+    if (amount > 0) return Math.round(amount);
+  }
+  if (typeof order.creditsGranted === 'number') {
+    const amount = numericCreditField(order.creditsGranted);
+    if (amount > 0) return Math.round(amount);
+  }
   const m = String(order.productId || '').match(/^(?:CREDIT|POINT)_(\d+)$/i);
   return m ? Number(m[1]) : 0;
 }
@@ -172,37 +183,78 @@ function isLicenseOrder(order) {
   return plan === 'lifetime' || plan === 'period' || plan === 'pass' || plan === 'full_pass';
 }
 
+function moneyMinor(amount) {
+  return Math.round(num(amount, 0) * 100);
+}
+
+function creditReclaimTarget({
+  grantAmount,
+  originalAmount = 0,
+  refundedAmount = 0,
+  isFullCancel = false
+}) {
+  const grant = Math.max(0, Math.round(num(grantAmount, 0)));
+  if (grant <= 0) return 0;
+  const originalMinor = moneyMinor(originalAmount);
+  const refundMinor = Math.max(0, moneyMinor(refundedAmount));
+  const full = !!isFullCancel || (originalMinor > 0 && refundMinor >= originalMinor);
+  if (full) return grant;
+  if (originalMinor <= 0 || refundMinor <= 0) return 0;
+  return Math.floor((grant * Math.min(refundMinor, originalMinor)) / originalMinor);
+}
+
+function settledCreditCatchupBlocked({
+  newEventCount,
+  creditsReclaimed,
+  creditsReclaimStatus,
+  proposedReclaim
+}) {
+  return Number(newEventCount) === 0
+    && num(creditsReclaimed, 0) > 0
+    && String(creditsReclaimStatus || '').toLowerCase() === 'reclaim'
+    && num(proposedReclaim, 0) > 0;
+}
+
 function decideCreditReclaim({
   grantAmount,
+  originalAmount = 0,
+  refundedAmount = 0,
   unusedBalance,
   alreadyReclaimed = 0,
   isFullCancel = true
 }) {
   const grant = Math.max(0, Math.round(num(grantAmount, 0)));
   const done = Math.max(0, Math.round(num(alreadyReclaimed, 0)));
-  const remainingGrant = Math.max(0, grant - done);
-  if (remainingGrant <= 0) return { action: 'none', reclaim: 0, reason: 'already_reclaimed' };
-  if (!isFullCancel) {
-    return {
-      action: 'review',
-      reclaim: 0,
-      reason: 'partial_cancel_no_auto_reclaim',
-      requested: remainingGrant
-    };
+  const target = creditReclaimTarget({
+    grantAmount: grant,
+    originalAmount,
+    refundedAmount: isFullCancel ? Math.max(num(refundedAmount, 0), num(originalAmount, 0)) : refundedAmount,
+    isFullCancel
+  });
+  const due = Math.max(0, target - done);
+  if (due <= 0) {
+    return { action: 'none', reclaim: 0, reason: 'already_reclaimed', target, requested: 0 };
   }
   if (unusedBalance == null || !Number.isFinite(Number(unusedBalance))) {
-    return { action: 'review', reclaim: 0, reason: 'unknown_balance', requested: remainingGrant };
+    return { action: 'review', reclaim: 0, reason: 'unknown_balance', target, requested: due };
   }
   const bal = Math.max(0, Math.round(Number(unusedBalance)));
-  if (bal >= remainingGrant) {
-    return { action: 'reclaim', reclaim: remainingGrant, reason: 'unused_sufficient' };
+  if (bal >= due) {
+    return {
+      action: 'reclaim',
+      reclaim: due,
+      reason: isFullCancel ? 'unused_sufficient' : 'partial_proportional',
+      target,
+      requested: due
+    };
   }
   return {
     action: 'review',
     reclaim: 0,
     reason: 'insufficient_unused',
     unusedBalance: bal,
-    requested: remainingGrant
+    target,
+    requested: due
   };
 }
 
@@ -435,6 +487,78 @@ async function readWallet(tx, db, uid, { preferV2 = false } = {}) {
   return { ref: creditRef, balance: null, kind: 'missing', ledgerCol: 'creditLedger' };
 }
 
+function writeCreditReclaim(tx, db, FieldValue, { entitlement, walletInfo, uid, paymentId, ledgerBase }) {
+  if (!(entitlement && entitlement.action === 'reclaim' && walletInfo && walletInfo.ref && uid && entitlement.reclaim > 0)) {
+    return;
+  }
+  const nextBal = Math.max(0, num(walletInfo.balance, 0) - entitlement.reclaim);
+  const walletPatch = { updatedAt: FieldValue.serverTimestamp() };
+  if (walletInfo.kind === 'user') {
+    walletPatch.creditBalance = nextBal;
+  } else {
+    walletPatch.balance = nextBal;
+    if (walletInfo.kind === 'credit') walletPatch.creditBalance = nextBal;
+    if (walletInfo.kind === 'credit_v2') {
+      walletPatch.schemaVersion = 2;
+      walletPatch.creditSystemVersion = 2;
+    }
+  }
+  tx.set(walletInfo.ref, walletPatch, { merge: true });
+  if (walletInfo.kind === 'credit' && uid) {
+    tx.set(db.collection('users').doc(uid), {
+      creditBalance: nextBal,
+      updatedAt: FieldValue.serverTimestamp()
+    }, { merge: true });
+  }
+  const ledgerCol = walletInfo.ledgerCol
+    || (walletInfo.kind === 'point' ? 'pointLedger'
+      : (walletInfo.kind === 'credit_v2' ? 'creditLedgerV2' : 'creditLedger'));
+  const priorReclaimed = num(entitlement.alreadyReclaimed, 0);
+  const ledgerId = priorReclaimed > 0 ? `${ledgerBase}_from_${priorReclaimed}` : ledgerBase;
+  tx.set(db.collection(ledgerCol).doc(ledgerId), {
+    uid,
+    amount: -Math.abs(entitlement.reclaim),
+    type: 'purchase_cancel_reclaim',
+    title: '결제 취소 회수',
+    paymentId: String(paymentId || ''),
+    creditSystemVersion: walletInfo.kind === 'credit_v2' ? 2 : 1,
+    createdAt: FieldValue.serverTimestamp()
+  }, { merge: true });
+}
+
+async function reclaimCreditsForPurchase(tx, db, FieldValue, {
+  uid,
+  purchase,
+  originalAmount,
+  refundedAmount,
+  isFullCancel,
+  paymentId,
+  ledgerBase
+}) {
+  const row = purchase || {};
+  const preferV2 = Number(row.creditSystemVersion || 0) === 2;
+  const walletInfo = await readWallet(tx, db, uid, { preferV2 });
+  const decision = decideCreditReclaim({
+    grantAmount: creditGrantFromOrder(row),
+    originalAmount,
+    refundedAmount,
+    unusedBalance: walletInfo.balance,
+    alreadyReclaimed: num(row.creditsReclaimed, 0),
+    isFullCancel
+  });
+  const entitlement = {
+    kind: 'credit',
+    action: decision.action,
+    reclaim: decision.reclaim,
+    reason: decision.reason,
+    alreadyReclaimed: num(row.creditsReclaimed, 0),
+    target: decision.target,
+    requested: decision.requested
+  };
+  writeCreditReclaim(tx, db, FieldValue, { entitlement, walletInfo, uid, paymentId, ledgerBase });
+  return { entitlement };
+}
+
 function buildSnapshotPatch(paymentId, payment, amounts, status, providerStatus, source, FieldValue) {
   const patch = {
     status,
@@ -518,8 +642,11 @@ async function syncPortOnePayment({
     if (shouldTouchEntitlement && isCreditOrder(primary) && uid) {
       const preferV2 = Number(primary.creditSystemVersion || 0) === 2;
       walletInfo = await readWallet(tx, db, uid, { preferV2 });
+      const originalAmount = num(amounts.total, 0) > 0 ? amounts.total : num(primary.amount, 0);
       const decision = decideCreditReclaim({
         grantAmount: creditGrantFromOrder(primary),
+        originalAmount,
+        refundedAmount: amounts.cancelled,
         unusedBalance: walletInfo.balance,
         alreadyReclaimed: num(primary.creditsReclaimed, 0),
         isFullCancel
@@ -528,9 +655,26 @@ async function syncPortOnePayment({
         kind: 'credit',
         action: decision.action,
         reclaim: decision.reclaim,
-        reason: decision.reason
+        reason: decision.reason,
+        alreadyReclaimed: num(primary.creditsReclaimed, 0),
+        target: decision.target,
+        requested: decision.requested
       };
-      if (decision.action === 'review') nextStatus = 'refund_review_required';
+      if (settledCreditCatchupBlocked({
+        newEventCount: newEvents.length,
+        creditsReclaimed: primary.creditsReclaimed,
+        creditsReclaimStatus: primary.creditsReclaimStatus,
+        proposedReclaim: entitlement.reclaim
+      })) {
+        entitlement = {
+          kind: 'credit',
+          action: 'none',
+          reclaim: 0,
+          reason: 'already_settled_no_new_event',
+          alreadyReclaimed: num(primary.creditsReclaimed, 0),
+          preserveExisting: true
+        };
+      }
     } else if (shouldTouchEntitlement && isLicenseOrder(primary)) {
       const grant = grantSnap.exists ? (grantSnap.data() || {}) : null;
       const license = licenseSnap && licenseSnap.exists ? (licenseSnap.data() || {}) : null;
@@ -557,41 +701,13 @@ async function syncPortOnePayment({
       }
     }
 
-    // --- Credit reclaim (idempotent via creditsReclaimed + ledger doc id) ---
-    if (entitlement.action === 'reclaim' && walletInfo.ref && uid && entitlement.reclaim > 0) {
-      const nextBal = Math.max(0, num(walletInfo.balance, 0) - entitlement.reclaim);
-      const walletPatch = { updatedAt: FieldValue.serverTimestamp() };
-      if (walletInfo.kind === 'user') {
-        walletPatch.creditBalance = nextBal;
-      } else {
-        walletPatch.balance = nextBal;
-        if (walletInfo.kind === 'credit') walletPatch.creditBalance = nextBal;
-        if (walletInfo.kind === 'credit_v2') {
-          walletPatch.schemaVersion = 2;
-          walletPatch.creditSystemVersion = 2;
-        }
-      }
-      tx.set(walletInfo.ref, walletPatch, { merge: true });
-      // V1 credit only: keep users.creditBalance mirror. Never mirror V2 → users.
-      if (walletInfo.kind === 'credit' && uid) {
-        tx.set(db.collection('users').doc(uid), {
-          creditBalance: nextBal,
-          updatedAt: FieldValue.serverTimestamp()
-        }, { merge: true });
-      }
-      const ledgerCol = walletInfo.ledgerCol
-        || (walletInfo.kind === 'point' ? 'pointLedger'
-          : (walletInfo.kind === 'credit_v2' ? 'creditLedgerV2' : 'creditLedger'));
-      tx.set(db.collection(ledgerCol).doc('refund_' + (eventIds[0] || pid)), {
-        uid,
-        amount: -Math.abs(entitlement.reclaim),
-        type: 'purchase_cancel_reclaim',
-        title: '결제 취소 회수',
-        paymentId: pid,
-        creditSystemVersion: walletInfo.kind === 'credit_v2' ? 2 : 1,
-        createdAt: FieldValue.serverTimestamp()
-      }, { merge: true });
-    }
+    writeCreditReclaim(tx, db, FieldValue, {
+      entitlement,
+      walletInfo,
+      uid,
+      paymentId: pid,
+      ledgerBase: 'refund_' + (eventIds[0] || pid)
+    });
 
     // --- License / grant revoke (idempotent via grant.revokedAt) ---
     if (entitlement.kind === 'license' && uid) {
@@ -702,9 +818,11 @@ async function syncPortOnePayment({
       pid, payment, amounts, nextStatus, providerStatus, source, FieldValue
     );
     if (actorUid) patchBase.refundSyncedBy = actorUid;
-    if (entitlement.kind === 'credit') {
+    if (entitlement.kind === 'credit' && !entitlement.preserveExisting) {
       patchBase.creditsReclaimStatus = entitlement.action;
       patchBase.creditsReclaimReason = entitlement.reason || '';
+      patchBase.creditsReclaimTarget = num(entitlement.target, 0);
+      patchBase.creditsReclaimShortfall = entitlement.action === 'review' ? num(entitlement.requested, 0) : 0;
       if (entitlement.reclaim) patchBase.creditsReclaimed = FieldValue.increment(entitlement.reclaim);
     }
     if (entitlement.kind === 'license') {
@@ -814,6 +932,12 @@ function shouldReconcileOrder(order, nowMs = Date.now(), staleMs = 6 * 60 * 60 *
     || (!!order.paymentId && !order.paypalOrderId && !order.paypalCaptureId);
   if (!isPortOne) return false;
   const status = String(order.status || '').toLowerCase();
+  if (isCreditOrder(order)
+    && num(order.creditsReclaimed, 0) > 0
+    && String(order.creditsReclaimStatus || '').toLowerCase() === 'reclaim'
+    && (status === 'cancelled' || status === 'canceled' || status === 'refunded')) {
+    return false;
+  }
   const candidates = new Set([
     'completed', 'paid', 'verified', 'license_issued',
     'partially_refunded', 'refund_review_required'
@@ -850,12 +974,15 @@ module.exports = {
   isCreditOrder,
   isLicenseOrder,
   creditGrantFromOrder,
+  creditReclaimTarget,
+  settledCreditCatchupBlocked,
   decideCreditReclaim,
   decideLicenseRevoke,
   stalePeriodMaterialization,
   cancellationEventIds,
   findOrderRefs,
   syncPortOnePayment,
+  reclaimCreditsForPurchase,
   recordWebhookDelivery,
   shouldReconcileOrder,
   buildTrialLicensePatch,
