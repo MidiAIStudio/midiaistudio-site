@@ -152,6 +152,119 @@ function mergeAccountOrders(groups, limit = 40) {
     .slice(0, limit);
 }
 
+const ACCOUNT_ACTIVITY_PAGE = 12;
+
+function orderCreditsWereGranted(o) {
+  if (o?.creditsGranted === true || o?.granted === true) return true;
+  if (Number(o?.creditsReclaimed) > 0) return true;
+  const reclaim = String(o?.creditsReclaimStatus || '').toLowerCase();
+  return reclaim === 'reclaim' || reclaim === 'review';
+}
+
+function classifyLedgerActivity(item) {
+  const type = String(item?.type || '').toLowerCase();
+  const amount = Number(item?.amount);
+  if (type === 'purchase_cancel_reclaim' || type === 'admin_deduct' || type === 'admin_bulk_deduct') return 'reclaim';
+  if (type === 'refund') return 'return';
+  if (type === 'purchase' || type === 'admin_grant' || type === 'admin_bulk_credit' || type === 'welcome_signup') return 'charge';
+  if (type === 'conversion') return 'usage';
+  if (Number.isFinite(amount) && amount < 0) return 'usage';
+  return 'record';
+}
+
+function classifyOrderActivity(o) {
+  const s = String(o?.status || '').toLowerCase();
+  if (s === 'cancelled' || s === 'canceled' || s === 'partially_refunded' || s === 'refunded' || s === 'duplicate_refunded' || s === 'refund_review_required') {
+    return 'cancel';
+  }
+  if (s === 'completed' || s === 'paid' || s === 'verified' || s === 'credited' || s === 'license_issued' || s === 'deposit_confirmed') {
+    return 'charge';
+  }
+  return 'record';
+}
+
+function ledgerActivityTitle(item, lang) {
+  const type = String(item?.type || '').toLowerCase();
+  const title = String(item?.displayTitle || item?.title || '')
+    .replace(/\b(jobId|paymentId|uid)\s*[:=]\s*\S+/ig, '')
+    .trim();
+  if (type === 'purchase_cancel_reclaim') return accountUi(lang, '결제 취소 회수', 'Payment reclaim', '支払い回収');
+  if (type === 'refund') return accountUi(lang, '크레딧 반환', 'Credit return', 'クレジット返還');
+  if (type === 'welcome_signup') return title || accountUi(lang, '이벤트 지급', 'Event grant', 'イベント付与');
+  if (type === 'admin_grant' || type === 'admin_bulk_credit') return title || accountUi(lang, '관리자 지급', 'Admin grant', '管理者付与');
+  if (type === 'admin_deduct' || type === 'admin_bulk_deduct') return title || accountUi(lang, '관리자 회수', 'Admin reclaim', '管理者回収');
+  if (type === 'purchase') return title || accountUi(lang, '크레딧 충전', 'Credit purchase', 'クレジット購入');
+  if (type === 'conversion') return title || accountUi(lang, 'AI 변환', 'AI conversion', 'AI変換');
+  return title || accountUi(lang, '크레딧 거래', 'Credit activity', 'クレジット取引');
+}
+
+function ledgerActivityDelta(item) {
+  const amount = Number(item?.amount);
+  if (!Number.isFinite(amount) || amount === 0) return null;
+  return amount;
+}
+
+function orderActivityNotes(o, lang) {
+  const status = accountOrderStatusInfo(o, lang).label;
+  const refund = ['cancelled', 'canceled', 'partially_refunded', 'refunded', 'duplicate_refunded']
+    .includes(String(o?.status || '').toLowerCase())
+    ? accountOrderRefundNote(o, lang)
+    : '';
+  const reclaim = orderCreditsWereGranted(o) ? accountOrderReclaimNote(o, lang) : '';
+  return { status, refund, reclaim };
+}
+
+function buildAccountActivity(orders, ledgerItems) {
+  const rows = [];
+  const seenLedger = new Set();
+  const purchaseIds = new Set();
+  const purchaseRows = new Map();
+  for (const item of ledgerItems || []) {
+    const id = String(item?.id || '');
+    if (id && seenLedger.has(id)) continue;
+    if (id) seenLedger.add(id);
+    const kind = classifyLedgerActivity(item);
+    const type = String(item?.type || '').toLowerCase();
+    const paymentId = String(item?.paymentId || '');
+    const row = {
+      key: `ledger:${id || rows.length}`,
+      kind,
+      at: accountOrderWhenMs({ createdAt: item?.createdAt || item?.createdAtMs }),
+      source: 'ledger',
+      item,
+      delta: ledgerActivityDelta(item),
+      payOrder: null
+    };
+    if (kind === 'charge' && type === 'purchase' && paymentId) {
+      purchaseIds.add(paymentId);
+      purchaseRows.set(paymentId, row);
+    }
+    rows.push(row);
+  }
+  for (const order of (orders || []).filter(accountOrderVisible)) {
+    const kind = classifyOrderActivity(order);
+    const ids = [order?.paymentId, order?.id].map((value) => String(value || '')).filter(Boolean);
+    const linked = ids.map((id) => purchaseRows.get(id)).find(Boolean);
+    if (linked && !linked.payOrder) linked.payOrder = order;
+    if (kind === 'charge' && ids.some((id) => purchaseIds.has(id))) continue;
+    rows.push({
+      key: `order:${order?.id || paymentId || rows.length}`,
+      kind,
+      at: accountOrderWhenMs(order),
+      source: 'order',
+      order,
+      delta: null
+    });
+  }
+  rows.sort((a, b) => b.at - a.at);
+  return rows;
+}
+
+function filterAccountActivity(rows, tab) {
+  if (!tab || tab === 'all') return rows || [];
+  return (rows || []).filter((row) => row.kind === tab);
+}
+
 export {
   accountOrderWhenMs,
   accountOrderVisible,
@@ -162,5 +275,14 @@ export {
   accountOrderStatusInfo,
   accountOrderReclaimNote,
   accountOrderRefundNote,
-  mergeAccountOrders
+  mergeAccountOrders,
+  ACCOUNT_ACTIVITY_PAGE,
+  orderCreditsWereGranted,
+  classifyLedgerActivity,
+  classifyOrderActivity,
+  ledgerActivityTitle,
+  ledgerActivityDelta,
+  orderActivityNotes,
+  buildAccountActivity,
+  filterAccountActivity
 };

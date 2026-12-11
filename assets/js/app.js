@@ -7,12 +7,17 @@ import {
   accountOrderStatusInfo as accountOrderStatusInfoView,
   accountOrderReclaimNote as accountOrderReclaimNoteView,
   accountOrderRefundNote as accountOrderRefundNoteView,
-  mergeAccountOrders
-} from './account-order-view.js?v=seoul-fn-8';
-import { createAdminCreditRequestGuard } from './admin-credit-idempotency.js?v=seoul-fn-8';
-import { reuseCreditBalanceFlight, signinCreditRefreshAction } from './credit-balance-flight.js?v=seoul-fn-8';
+  mergeAccountOrders,
+  ACCOUNT_ACTIVITY_PAGE,
+  ledgerActivityTitle,
+  orderActivityNotes,
+  buildAccountActivity,
+  filterAccountActivity
+} from './account-order-view.js?v=seoul-fn-9';
+import { createAdminCreditRequestGuard } from './admin-credit-idempotency.js?v=seoul-fn-9';
+import { reuseCreditBalanceFlight, signinCreditRefreshAction } from './credit-balance-flight.js?v=seoul-fn-9';
 import { applyGuidesI18n } from './guides-i18n.js?v=20260720-drop-zone';
-import { initSupportChat, applySupportChatBranding } from './support-chat.js?v=seoul-fn-8';
+import { initSupportChat, applySupportChatBranding } from './support-chat.js?v=seoul-fn-9';
 import { initTheme, readPreference, setThemePreference } from './theme.js?v=theme-2';
 import {
   ensurePricing,
@@ -1352,6 +1357,11 @@ let accountLicenseDoc = null;
 let accountOrderRows = [];
 let accountOrdersStatus = '';
 let accountOrdersUid = '';
+let accountLedgerItems = [];
+let accountLedgerNext = '';
+let accountLedgerStatus = '';
+let accountActivityTab = 'all';
+let accountActivityShown = 12;
 let kakaoPayInFlight = false;
 
 function authorKind(x){
@@ -4141,6 +4151,11 @@ function resetAccountOrders(){
   accountOrderRows = [];
   accountOrdersStatus = '';
   accountOrdersUid = '';
+  accountLedgerItems = [];
+  accountLedgerNext = '';
+  accountLedgerStatus = '';
+  accountActivityTab = 'all';
+  accountActivityShown = 12;
 }
 
 function accountOrderWhenMs(o){
@@ -4179,43 +4194,102 @@ function accountOrderRefundNote(o){
   return accountOrderRefundNoteView(o, lang);
 }
 
+function accountActivityTabLabel(tab){
+  const labels = {
+    all: ['전체','All','すべて'],
+    usage: ['사용 내역','Usage','使用'],
+    charge: ['충전','Purchases','購入'],
+    cancel: ['취소','Canceled','取消'],
+    return: ['반환','Returned','返還'],
+    reclaim: ['회수','Reclaimed','回収']
+  };
+  const row = labels[tab] || labels.all;
+  return accountUi(row[0], row[1], row[2]);
+}
+
+function accountActivityEmptyLabel(tab){
+  const labels = {
+    all: ['거래 내역이 없습니다.','No activity yet.','取引履歴はありません。'],
+    usage: ['사용 내역이 없습니다.','No usage yet.','使用履歴はありません。'],
+    charge: ['충전 내역이 없습니다.','No purchases yet.','購入履歴はありません。'],
+    cancel: ['취소 내역이 없습니다.','No cancellations yet.','取消履歴はありません。'],
+    return: ['반환 내역이 없습니다.','No returns yet.','返還履歴はありません。'],
+    reclaim: ['회수 내역이 없습니다.','No reclaims yet.','回収履歴はありません。']
+  };
+  const row = labels[tab] || labels.all;
+  return accountUi(row[0], row[1], row[2]);
+}
+
+function accountActivityDeltaText(amount){
+  const n = Number(amount);
+  if(!Number.isFinite(n) || n === 0) return '';
+  const abs = Math.abs(Math.round(n)).toLocaleString(lang==='en'?'en-US':'ko-KR');
+  return n > 0 ? `+${abs}` : `-${abs}`;
+}
+
+function accountActivityRowHtml(row){
+  const when = fmtCreditStamp(row.at);
+  let title = '';
+  let method = '';
+  let money = '';
+  let notes = [];
+  if(row.source === 'ledger'){
+    title = sanitizeCreditDisplayTitle(ledgerActivityTitle(row.item, lang));
+    if(row.payOrder){
+      method = accountOrderMethodLabel(row.payOrder);
+      money = accountOrderAmountLabel(row.payOrder);
+    }
+  }else{
+    const order = row.order || {};
+    title = accountOrderProductLabel(order);
+    method = accountOrderMethodLabel(order);
+    money = accountOrderAmountLabel(order);
+    const extra = orderActivityNotes(order, lang);
+    notes = [extra.status, extra.refund, extra.reclaim].filter(Boolean);
+  }
+  const meta = [when, method, money && money !== '-' ? money : ''].filter(Boolean).join(' · ');
+  const tone = row.delta == null ? '' : row.kind === 'reclaim' ? 'is-reclaim' : row.delta > 0 ? 'is-plus' : 'is-use';
+  const delta = row.delta == null ? '' : `<strong class="account-activity-delta ${tone}">${esc(accountActivityDeltaText(row.delta))}</strong>`;
+  return `<li class="account-activity-row">
+    <div class="account-activity-main">
+      <b>${esc(title || '-')}</b>
+      <span>${esc(meta || '-')}</span>
+      ${notes.map(note=>`<small>${esc(note)}</small>`).join('')}
+    </div>
+    ${delta}
+  </li>`;
+}
+
 function accountOrdersCardHtml(){
-  const title = accountUi('결제 내역','Payment history','支払い履歴');
-  const count = accountOrdersStatus==='ok' && accountOrderRows.length
-    ? `<span class="account-orders-count">${accountOrderRows.length}${lang==='en'?' receipts':lang==='ja'?'件':'건'}</span>`
-    : '';
+  const title = accountUi('거래 내역','Activity','取引履歴');
+  const ready = accountOrdersStatus==='ok' || accountLedgerStatus==='ok';
+  const failed = accountOrdersStatus==='error' && accountLedgerStatus==='error';
+  const tabs = ['all','usage','charge','cancel','return','reclaim'].map(tab=>`<button type="button" class="account-activity-tab${accountActivityTab===tab?' is-on':''}" data-activity-tab="${tab}" aria-pressed="${accountActivityTab===tab?'true':'false'}">${esc(accountActivityTabLabel(tab))}</button>`).join('');
   let body = '';
-  if(accountOrdersStatus==='error'){
-    body = `<p class="muted account-orders-empty">${esc(lang==='en'?'Could not load payment history.':lang==='ja'?'支払い履歴を読み込めませんでした。':'결제 내역을 불러오지 못했습니다.')}</p>`;
-  } else if(accountOrdersStatus!=='ok'){
-    body = `<p class="muted account-orders-empty">${esc(lang==='en'?'Loading payment history…':lang==='ja'?'支払い履歴を読み込み中…':'결제 내역을 불러오는 중...')}</p>`;
-  } else if(!accountOrderRows.length){
-    const buy = lang==='en'?'View plans':lang==='ja'?'利用券を見る':'이용권 보기';
-    body = `<p class="muted account-orders-empty">${esc(lang==='en'?'No payments yet.':lang==='ja'?'支払い履歴はまだありません。':'결제 내역이 없습니다.')}</p>
-      <div class="account-panel-actions"><a class="secondary mini-btn account-btn account-btn-secondary" href="./purchase.html">${esc(buy)}</a></div>`;
-  } else {
-    body = `<ul class="account-orders-list">${accountOrderRows.map(o=>{
-      const st=accountOrderStatusInfo(o);
-      const when=fmtListDate(o.completedAt || o.verifiedAt || o.issuedAt || o.createdAt || o.updatedAt);
-      const method=accountOrderMethodLabel(o);
-      const meta=[when, method].filter(v=>v && v!=='-').join(' · ');
-      return `<li class="account-order-row">
-        <div class="account-order-main">
-          <b>${esc(accountOrderProductLabel(o))}</b>
-          <span>${esc(meta || '-')}</span>
-        </div>
-        <div class="account-order-side">
-          <strong>${esc(accountOrderAmountLabel(o))}</strong>
-          <em class="account-order-status is-${esc(st.key)}">${esc(st.label)}</em>
-          ${accountOrderRefundNote(o)?`<span class="muted small">${esc(accountOrderRefundNote(o))}</span>`:''}
-          ${accountOrderReclaimNote(o)?`<span class="muted small">${esc(accountOrderReclaimNote(o))}</span>`:''}
-        </div>
-      </li>`;
-    }).join('')}</ul>`;
+  if(failed){
+    body = `<p class="muted account-orders-empty">${esc(accountUi('거래 내역을 불러오지 못했습니다.','Could not load activity.','取引履歴を読み込めませんでした。'))}</p>`;
+  }else if(!ready){
+    body = `<p class="muted account-orders-empty">${esc(accountUi('거래 내역을 불러오는 중...','Loading activity…','取引履歴を読み込み中…'))}</p>`;
+  }else{
+    const rows = filterAccountActivity(buildAccountActivity(accountOrderRows, accountLedgerItems), accountActivityTab);
+    const visible = rows.slice(0, accountActivityShown);
+    const canReveal = visible.length < rows.length;
+    const canFetch = !!accountLedgerNext;
+    if(!rows.length){
+      body = `<p class="muted account-orders-empty">${esc(accountActivityEmptyLabel(accountActivityTab))}</p>`;
+    }else{
+      body = `<ul class="account-activity-list">${visible.map(accountActivityRowHtml).join('')}</ul>`;
+      if(canReveal || canFetch){
+        body += `<div class="account-panel-actions"><button type="button" class="secondary mini-btn account-btn account-btn-secondary" id="accountActivityMore">${esc(accountUi('더 보기','Show more','もっと見る'))}</button></div>`;
+      }
+    }
   }
   return `<article class="hub-card account-panel account-panel-orders account-panel-full" id="accountOrdersPanel">
-    <header class="account-panel-head"><span class="account-panel-icon" aria-hidden="true">▣</span><h2>${esc(title)}</h2>${count}</header>
-    <div class="account-panel-body" id="accountOrdersBody">${body}</div>
+    <header class="account-panel-head"><span class="account-panel-icon" aria-hidden="true">▣</span><h2>${esc(title)}</h2></header>
+    <div class="account-panel-body" id="accountOrdersBody">
+      <div class="account-activity-tabs" role="tablist">${tabs}</div>
+      ${body}
+    </div>
   </article>`;
 }
 
@@ -4226,37 +4300,104 @@ function paintAccountOrdersPanel(){
   wrap.innerHTML=accountOrdersCardHtml();
   const next=wrap.firstElementChild;
   if(next) panel.replaceWith(next);
+  bindAccountActivity();
+}
+
+function bindAccountActivity(){
+  const panel=$('accountOrdersPanel');
+  if(!panel) return;
+  panel.querySelectorAll('[data-activity-tab]').forEach((btn)=>{
+    btn.addEventListener('click', ()=>{
+      const next = btn.getAttribute('data-activity-tab') || 'all';
+      if(next === accountActivityTab) return;
+      accountActivityTab = next;
+      accountActivityShown = ACCOUNT_ACTIVITY_PAGE;
+      paintAccountOrdersPanel();
+    });
+  });
+  $('accountActivityMore')?.addEventListener('click', ()=>{ showMoreAccountActivity(); });
+}
+
+async function showMoreAccountActivity(){
+  const rows = filterAccountActivity(buildAccountActivity(accountOrderRows, accountLedgerItems), accountActivityTab);
+  if(accountActivityShown < rows.length){
+    accountActivityShown += ACCOUNT_ACTIVITY_PAGE;
+    paintAccountOrdersPanel();
+    return;
+  }
+  if(!accountLedgerNext || accountLedgerStatus==='loading' || !currentUser) return;
+  const uid = currentUser.uid;
+  accountLedgerStatus = 'loading';
+  try{
+    const data = await fetchOwnCreditLedger({ limit: 40, pageToken: accountLedgerNext, freshToken: false });
+    if(currentUser?.uid !== uid) return;
+    const seen = new Set(accountLedgerItems.map(item=>String(item?.id || '')));
+    for(const item of data.items || []){
+      const id = String(item?.id || '');
+      if(id && seen.has(id)) continue;
+      if(id) seen.add(id);
+      accountLedgerItems.push(item);
+    }
+    accountLedgerNext = String(data.nextPageToken || '');
+    accountLedgerStatus = 'ok';
+    accountActivityShown += ACCOUNT_ACTIVITY_PAGE;
+  }catch(err){
+    console.warn('account ledger more', err);
+    if(currentUser?.uid !== uid) return;
+    accountLedgerStatus = 'ok';
+  }
+  paintAccountOrdersPanel();
 }
 
 async function loadAccountOrders(uid){
   if(!uid || !db || !firestoreApi) return;
-  if(accountOrdersUid===uid && (accountOrdersStatus==='ok' || accountOrdersStatus==='loading')) return;
+  if(accountOrdersUid===uid && accountOrdersStatus==='ok' && (accountLedgerStatus==='ok' || accountLedgerStatus==='error')) return;
   accountOrdersUid = uid;
   accountOrdersStatus = 'loading';
+  accountLedgerStatus = 'loading';
   accountOrderRows = [];
+  accountLedgerItems = [];
+  accountLedgerNext = '';
   paintAccountOrdersPanel();
+  const ledgerPromise = fetchOwnCreditLedger({ limit: 40, freshToken: false })
+    .then(data=>({ ok:true, data }))
+    .catch(err=>({ ok:false, err }));
   try{
     const {collection, query, where, getDocs, limit}=firestoreApi;
     const collections=['orders','creditPurchases','pointPurchases'];
-    const groups=await Promise.all(collections.map(async(name)=>{
-      try{
-        const base=[collection(db,name), where('uid','==', uid)];
-        const q=typeof limit==='function' ? query(...base, limit(40)) : query(...base);
-        const snap=await getDocs(q);
-        return snap.docs.map(d=>({id:d.id, ...d.data()}));
-      }catch(err){
-        console.warn('account orders', name, err);
-        return [];
-      }
-    }));
+    const [groups, ledger] = await Promise.all([
+      Promise.all(collections.map(async(name)=>{
+        try{
+          const base=[collection(db,name), where('uid','==', uid)];
+          const q=typeof limit==='function' ? query(...base, limit(40)) : query(...base);
+          const snap=await getDocs(q);
+          return snap.docs.map(d=>({id:d.id, ...d.data()}));
+        }catch(err){
+          console.warn('account orders', name, err);
+          return [];
+        }
+      })),
+      ledgerPromise
+    ]);
     if(currentUser?.uid !== uid) return;
     accountOrderRows = mergeAccountOrders(groups, 40);
     accountOrdersStatus = 'ok';
+    if(ledger.ok){
+      accountLedgerItems = Array.isArray(ledger.data?.items) ? ledger.data.items : [];
+      accountLedgerNext = String(ledger.data?.nextPageToken || '');
+      accountLedgerStatus = 'ok';
+    }else{
+      console.warn('account ledger', ledger.err);
+      accountLedgerItems = [];
+      accountLedgerNext = '';
+      accountLedgerStatus = 'error';
+    }
   }catch(err){
     console.warn('account orders', err);
     if(currentUser?.uid !== uid) return;
     accountOrdersStatus = 'error';
     accountOrderRows = [];
+    if(accountLedgerStatus === 'loading') accountLedgerStatus = 'error';
   }
   paintAccountOrdersPanel();
 }
@@ -4700,7 +4841,6 @@ function accountCreditCardHtml(){
   const hasBal = bal != null && bal !== '' && Number.isFinite(n);
   const display = hasBal ? n : 0;
   const kicker = lang==='en' ? 'Credits' : lang==='ja' ? 'クレジット' : '보유 크레딧';
-  const historyLabel = lang==='en' ? 'Credit history' : lang==='ja' ? 'クレジット履歴' : '사용 내역';
   const buyLabel = tr('credit_buy') || (lang==='en' ? 'Buy Credits' : lang==='ja' ? 'クレジット購入' : '크레딧 충전');
   const buyHref = './purchase.html?mode=credits';
   return `<article class="hub-card account-panel account-panel-credit account-panel-full" id="accountCreditPanel">
@@ -4711,7 +4851,6 @@ function accountCreditCardHtml(){
         <p class="account-license-title" id="accountCreditBalance">${esc(creditBalanceText(display))}</p>
       </div>
       <div class="account-panel-actions">
-        <button type="button" class="secondary mini-btn account-btn account-btn-secondary" id="accountCreditHistoryBtn">${esc(historyLabel)}</button>
         <a class="primary mini-btn account-btn" href="${esc(buyHref)}">${esc(buyLabel)}</a>
       </div>
     </div>
@@ -4741,10 +4880,6 @@ function paintAccountCreditPanel(){
 }
 
 function bindAccountCreditCard(){
-  const btn = $('accountCreditHistoryBtn');
-  if(!btn || btn.dataset.bound === '1') return;
-  btn.dataset.bound = '1';
-  btn.addEventListener('click', ()=> openCreditHistoryModal());
 }
 
 function onCreditHistoryEsc(e){

@@ -2114,6 +2114,21 @@ nav{gap:10px!important}nav a{padding:8px 8px;border-radius:10px;transition:.18s 
 .account-page .account-orders-count{margin-left:auto;font-size:var(--account-label-size);font-weight:800;color:var(--account-label-color);letter-spacing:0;text-transform:none}
 .account-page .account-orders-empty{margin:0;font-size:var(--account-body-size);color:var(--account-label-color)}
 .account-page .account-orders-list{list-style:none;margin:0;padding:0;display:grid;gap:0}
+.account-page .account-activity-tabs{display:flex;gap:6px;overflow-x:auto;flex-wrap:nowrap;margin:0 0 6px;padding-bottom:2px;-webkit-overflow-scrolling:touch}
+.account-page .account-activity-tab{flex:0 0 auto;border:1px solid rgba(255,255,255,.12);background:transparent;color:#c7c9de;border-radius:999px;padding:4px 10px;font-size:12px;line-height:1.3;cursor:pointer;white-space:nowrap}
+.account-page .account-activity-tab.is-on{background:rgba(139,92,246,.22);border-color:rgba(139,92,246,.5);color:#fff}
+.account-page .account-activity-list{list-style:none;margin:0;padding:0}
+.account-page .account-activity-row{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid var(--account-separator)}
+.account-page .account-activity-row:last-child{border-bottom:0;padding-bottom:0}
+.account-page .account-activity-main{min-width:0;display:grid;gap:1px}
+.account-page .account-activity-main b{color:#fff;font-size:13px;font-weight:700;line-height:1.3;letter-spacing:-.02em;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.account-page .account-activity-main span{color:var(--account-label-color);font-size:12px;line-height:1.3}
+.account-page .account-activity-main small{color:var(--account-label-color);font-size:11px;line-height:1.3}
+.account-page .account-activity-delta{flex:none;font-size:13px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.3}
+.account-page .account-activity-delta.is-plus{color:#6ee7b7}
+.account-page .account-activity-delta.is-use{color:var(--account-value-color)}
+.account-page .account-activity-delta.is-reclaim{color:#fda4af}
+.account-page .account-panel-orders .account-panel-actions{margin-top:8px}
 .account-page .account-order-row{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:var(--account-row-pad-y) 0;border-bottom:1px solid var(--account-separator)}
 .account-page .account-order-row:last-child{border-bottom:0;padding-bottom:0}
 .account-page .account-order-main{min-width:0;display:grid;gap:2px}

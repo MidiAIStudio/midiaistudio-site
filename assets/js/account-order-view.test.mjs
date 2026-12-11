@@ -5,7 +5,10 @@ import {
   accountOrderRefundNote,
   accountOrderProductLabel,
   accountOrderMethodLabel,
-  mergeAccountOrders
+  mergeAccountOrders,
+  buildAccountActivity,
+  filterAccountActivity,
+  orderActivityNotes
 } from './account-order-view.js';
 
 const bank = { status: 'deposit_pending', paymentMethod: 'bank', amount: 10000 };
@@ -59,4 +62,61 @@ const rows = mergeAccountOrders([
   [{ id: 'hidden', status: 'created', createdAt: '2026-12-11T06:00:00Z' }]
 ]);
 assert.deepEqual(rows.map((row) => row.id), ['portone', 'bank']);
+const bankCancel = {
+  id: 'bank-1',
+  status: 'cancelled',
+  paymentMethod: 'bank',
+  creditAmount: 2000,
+  amount: 2600,
+  currency: 'KRW',
+  createdAt: '2026-12-10T00:00:00Z'
+};
+assert.equal(orderActivityNotes(bankCancel, 'ko').reclaim, '');
+
+const activity = buildAccountActivity([
+  bankCancel,
+  {
+    id: 'pay-1',
+    paymentId: 'pay-1',
+    status: 'cancelled',
+    paymentMethod: 'kakaopay',
+    creditAmount: 2000,
+    creditsGranted: true,
+    amount: 2600,
+    currency: 'KRW',
+    refundedAmount: 2600,
+    creditsReclaimed: 1,
+    creditsReclaimStatus: 'reclaim',
+    createdAt: '2026-12-11T05:00:00Z'
+  },
+  {
+    id: 'life-1',
+    status: 'completed',
+    productId: 'LIFETIME',
+    paymentMethod: 'paypal',
+    amount: 49,
+    currency: 'USD',
+    createdAt: '2026-12-09T00:00:00Z'
+  }
+], [
+  { id: 'l-buy', type: 'purchase', amount: 2000, paymentId: 'pay-1', createdAt: '2026-12-11T04:00:00Z' },
+  { id: 'l-buy', type: 'purchase', amount: 2000, paymentId: 'pay-1', createdAt: '2026-12-11T04:00:00Z' },
+  { id: 'l-use', type: 'conversion', amount: -4, displayTitle: 'song.mp3', createdAt: '2026-12-11T04:30:00Z' },
+  { id: 'l-back', type: 'refund', amount: 4, createdAt: '2026-12-11T04:40:00Z' },
+  { id: 'l-take', type: 'purchase_cancel_reclaim', amount: -1, paymentId: 'pay-1', createdAt: '2026-12-11T05:12:00Z' },
+  { id: 'l-admin', type: 'admin_deduct', amount: -10, createdAt: '2026-12-08T00:00:00Z' }
+]);
+assert.deepEqual(filterAccountActivity(activity, 'usage').map((row) => row.key), ['ledger:l-use']);
+assert.deepEqual(filterAccountActivity(activity, 'return').map((row) => row.key), ['ledger:l-back']);
+assert.deepEqual(filterAccountActivity(activity, 'reclaim').map((row) => row.key), ['ledger:l-take', 'ledger:l-admin']);
+assert.equal(filterAccountActivity(activity, 'charge').some((row) => row.key === 'order:pay-1'), false);
+assert.equal(filterAccountActivity(activity, 'charge').some((row) => row.key === 'ledger:l-buy'), true);
+assert.equal(activity.find((row) => row.key === 'ledger:l-buy').payOrder.id, 'pay-1');
+assert.equal(filterAccountActivity(activity, 'charge').some((row) => row.key === 'order:life-1'), true);
+assert.equal(filterAccountActivity(activity, 'cancel').some((row) => row.key === 'order:bank-1'), true);
+assert.equal(filterAccountActivity(activity, 'cancel').some((row) => row.key === 'ledger:l-take'), false);
+assert.equal(activity[0].key, 'ledger:l-take');
+assert.equal(activity.find((row) => row.key === 'ledger:l-use').delta, -4);
+assert.equal(activity.find((row) => row.key === 'order:pay-1').delta, null);
+assert.equal(orderActivityNotes(activity.find((row) => row.key === 'order:pay-1').order, 'ko').reclaim.includes('1/2,000'), true);
 console.log('account order view tests passed');
