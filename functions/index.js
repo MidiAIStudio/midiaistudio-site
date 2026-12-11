@@ -16,6 +16,7 @@ const adminPush = require('./adminPush');
 
 const gmailUser = defineSecret('GMAIL_USER');
 const gmailAppPassword = defineSecret('GMAIL_APP_PASSWORD');
+const portoneWebhookSecret = defineSecret('PORTONE_WEBHOOK_SECRET');
 /** Signup-bonus device fingerprint HMAC key (server-only; never client-derived). */
 const signupBonusHmacSecret = defineSecret('SIGNUP_BONUS_HMAC_SECRET');
 /** Support AI LLM — Secret Manager; bound only on supportAi* HTTPS functions */
@@ -2721,7 +2722,15 @@ exports.manageBankTransferAdmin = bankTransferHttps(bankTransferHandlers.manageB
  * PortOne webhook. Signature is checked when PORTONE_WEBHOOK_SECRET is set.
  * Payment status is always re-fetched from PortOne — the body is never trusted.
  */
-exports.portoneWebhook = dualRegionHttps(async (req, res) => {
+exports.portoneWebhook = onRequestV2({
+  region: ['us-central1', 'asia-northeast3'],
+  memory: '256MiB',
+  cpu: 1,
+  concurrency: 80,
+  timeoutSeconds: 60,
+  invoker: 'public',
+  secrets: [portoneWebhookSecret]
+}, async (req, res) => {
   if (req.method === 'OPTIONS') return res.status(204).send('');
   if (req.method !== 'POST') return res.status(405).send('POST only');
   try {
