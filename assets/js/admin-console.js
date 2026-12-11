@@ -11,7 +11,8 @@ const VIEW_SECTIONS = {
   content: 'adminContentSection',
   push: 'adminPushSection',
   settlement: 'adminSettlementSection',
-  bankTransfer: 'adminBankTransferSection'
+  bankTransfer: 'adminBankTransferSection',
+  assistantEval: 'adminAssistantEvalSection'
 };
 
 const VIEW_TITLES = {
@@ -25,7 +26,8 @@ const VIEW_TITLES = {
   content: '콘텐츠',
   push: '알림 전송 설정',
   settlement: '정산 설정',
-  bankTransfer: '계좌이체'
+  bankTransfer: '계좌이체',
+  assistantEval: 'AI Assistant 평가'
 };
 
 const CRM_TITLES = {
@@ -44,7 +46,8 @@ const VIEW_LEADS = {
   content: '공지·패치노트·FAQ·자유게시판을 한 화면에서 조회하고 관리합니다.',
   push: '관리자 Android 기기 승인과 FCM 운영 알림을 관리합니다. APK 설치만으로는 알림이 가지 않습니다.',
   settlement: '카카오페이 계약 조건으로 예상 정산일을 계산합니다. 실제 PG 정산 확정 데이터와 다를 수 있습니다.',
-  bankTransfer: '공식 계좌이체 설정과 입금 확인·지급을 관리합니다. 신청만으로 자동 지급되지 않습니다.'
+  bankTransfer: '공식 계좌이체 설정과 입금 확인·지급을 관리합니다. 신청만으로 자동 지급되지 않습니다.',
+  assistantEval: 'AI Assistant 좋아요/싫어요 평가를 조회하고 JSON으로 내보냅니다. API 키·인증 토큰은 수집되지 않습니다.'
 };
 
 const CRM_LEADS = {

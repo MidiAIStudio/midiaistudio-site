@@ -14,7 +14,8 @@
     content: 'adminContentSection',
     push: 'adminPushSection',
     settlement: 'adminSettlementSection',
-    bankTransfer: 'adminBankTransferSection'
+    bankTransfer: 'adminBankTransferSection',
+    assistantEval: 'adminAssistantEvalSection'
   };
   var TITLES = {
     home: '홈',
@@ -27,7 +28,8 @@
     content: '콘텐츠',
     push: '알림 전송 설정',
     settlement: '정산 설정',
-    bankTransfer: '계좌이체'
+    bankTransfer: '계좌이체',
+    assistantEval: 'AI Assistant 평가'
   };
   var CRM_TITLES = { members: '회원', license: '라이선스', orders: '결제' };
 

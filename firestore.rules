@@ -459,5 +459,9 @@ service cloud.firestore {
     match /adminPushClaims/{id} {
       allow read, write: if false;
     }
+    // AI Assistant evaluations: Cloud Functions (Admin SDK) only.
+    match /assistantEvaluations/{id} {
+      allow read, write: if false;
+    }
   }
 }

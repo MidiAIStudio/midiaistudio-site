@@ -2677,6 +2677,19 @@ exports.recordAccessInfo = dualRegionHttps(async (req, res) => {
   }
 });
 
+// AI Assistant thumbs evaluations. Dual-region like other verified Seoul routes.
+// Ops deploy of these endpoints requires separate approval.
+const assistantEvalHandlers = require('./assistantEval').createHandlers({
+  db,
+  admin,
+  cors,
+  requireUser,
+  requireAdmin
+});
+exports.submitAssistantEvaluation = dualRegionHttps(assistantEvalHandlers.submitAssistantEvaluation);
+exports.adminListAssistantEvaluations = dualRegionHttps(assistantEvalHandlers.adminListAssistantEvaluations);
+exports.adminExportAssistantEvaluations = dualRegionHttps(assistantEvalHandlers.adminExportAssistantEvaluations);
+
 /**
  * Support chat AI reply + handoff summary.
  * OPENAI_API_KEY from Secret Manager (bound below; Gen2 HTTPS — must stay v2 to match Production).

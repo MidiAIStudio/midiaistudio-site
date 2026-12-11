@@ -61,7 +61,10 @@ window.MIDIAI_CONFIG = {
     "capturePayPalOrder",
     "verifyPortOnePaymentAndIssueLicense",
     "syncPortOnePaymentStatus",
-    "adminCancelPortOnePayment"
+    "adminCancelPortOnePayment",
+    "submitAssistantEvaluation",
+    "adminListAssistantEvaluations",
+    "adminExportAssistantEvaluations"
   ],
   functionsBaseFor(name) {
     const listed = Array.isArray(this.seoulFunctionNames) && this.seoulFunctionNames.indexOf(name) !== -1;

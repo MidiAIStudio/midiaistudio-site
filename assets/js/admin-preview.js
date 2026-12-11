@@ -6,6 +6,7 @@ const VIEWS = {
   payments: 'adminPaymentsSection',
   tickets: 'adminTicketsSection',
   welcome: 'adminWelcomeBenefitSection',
+  assistantEval: 'adminAssistantEvalSection',
   logs: 'adminLogsSection',
   pricing: 'adminPricingSection',
   content: 'adminContentSection',

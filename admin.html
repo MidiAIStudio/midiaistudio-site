@@ -87,6 +87,7 @@
         <button type="button" class="admin-nav-item" data-admin-nav="crm" data-admin-tab="crm" data-admin-close-detail="1" data-crm-mode="orders">결제</button>
         <p class="admin-nav-group">고객 지원</p>
         <button type="button" class="admin-nav-item" data-admin-nav="tickets" data-admin-tab="tickets">문의</button>
+        <button type="button" class="admin-nav-item" data-admin-nav="assistantEval">AI Assistant 평가</button>
         <p class="admin-nav-group">운영</p>
         <button type="button" class="admin-nav-item" data-admin-nav="welcome">신규 가입 혜택</button>
         <button type="button" class="admin-nav-item" data-admin-nav="logs" data-admin-tab="logs">로그</button>
@@ -1091,6 +1092,33 @@
               </div>
             </section>
 
+            <section class="admin-assistant-eval-section" id="adminAssistantEvalSection" hidden>
+              <div class="admin-list-toolbar" style="gap:8px;flex-wrap:wrap">
+                <select id="assistantEvalVoteFilter" aria-label="평가 필터">
+                  <option value="all">전체</option>
+                  <option value="up">좋아요</option>
+                  <option value="down">싫어요</option>
+                </select>
+                <button type="button" class="secondary mini-btn" id="assistantEvalReload">불러오기</button>
+                <button type="button" class="secondary mini-btn" id="assistantEvalExport">JSON 내보내기</button>
+                <span id="assistantEvalMsg" class="muted small"></span>
+              </div>
+              <div class="cards" id="assistantEvalStats" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin:12px 0"></div>
+              <div id="assistantEvalReasonBox" class="muted small" style="margin-bottom:12px"></div>
+              <div id="assistantEvalModelBox" class="muted small" style="margin-bottom:12px"></div>
+              <div class="admin-table-wrap">
+                <table style="width:100%;border-collapse:collapse">
+                  <thead>
+                    <tr>
+                      <th>시각</th><th>평가</th><th>결과</th><th>모델</th><th>버전</th><th>사유</th><th>상세</th>
+                    </tr>
+                  </thead>
+                  <tbody id="assistantEvalTbody"><tr><td colspan="7" class="muted">불러오기 버튼을 눌러 주세요.</td></tr></tbody>
+                </table>
+              </div>
+              <pre id="assistantEvalDetail" class="muted small" style="white-space:pre-wrap;max-height:280px;overflow:auto;margin-top:12px"></pre>
+            </section>
+
             <section class="admin-tickets-section" id="adminTicketsSection" hidden>
               <div class="admin-page-tabs" id="adminTicketTabs" role="tablist" aria-label="문의 상태">
                 <button type="button" class="admin-page-tab is-active" data-ticket-tab="all">전체 <em data-ticket-count="all">0</em></button>
@@ -1152,5 +1180,6 @@
   <script type="module" src="./assets/js/admin-push.js?v=push-1"></script>
   <script type="module" src="./assets/js/admin-settlement.js?v=settlement-1"></script>
   <script type="module" src="./assets/js/admin-bank-transfer.js?v=bank-sync-1"></script>
+  <script type="module" src="./assets/js/admin-assistant-eval.js?v=assistant-eval-1"></script>
 </body>
 </html>
