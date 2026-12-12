@@ -288,6 +288,8 @@ async function grantWelcomeCreditOnce(db, FieldValue, {
   uid,
   email,
   displayName,
+  photoURL,
+  createdAt,
   config,
   deviceFingerprint,
   normalizedHwid,
@@ -318,11 +320,14 @@ async function grantWelcomeCreditOnce(db, FieldValue, {
 
   return db.runTransaction(async (tx) => {
     // Read license for paid-plan guard only — never write licenses from this path.
-    const [grantSnap, claimSnap, licSnap] = await Promise.all([
+    const [grantSnap, claimSnap, licSnap, userSnap] = await Promise.all([
       tx.get(grantRef),
       tx.get(claimRef),
-      tx.get(licRef)
+      tx.get(licRef),
+      tx.get(userRef)
     ]);
+    const userPrev = userSnap.exists ? (userSnap.data() || {}) : {};
+    const profilePatch = missingProfilePatch(userPrev, { email, displayName, photoURL, createdAt });
 
     if (grantSnap.exists) {
       const g = grantSnap.data() || {};
@@ -402,7 +407,8 @@ async function grantWelcomeCreditOnce(db, FieldValue, {
         signupBonusGranted: false,
         signupBonusClaimedBy: claimedByUid,
         signupBonusCheckedAt: FieldValue.serverTimestamp(),
-        updatedAt: FieldValue.serverTimestamp()
+        updatedAt: FieldValue.serverTimestamp(),
+        ...profilePatch
       }, { merge: true });
 
       return {
@@ -474,7 +480,8 @@ async function grantWelcomeCreditOnce(db, FieldValue, {
         signupBonusGranted: false,
         signupBonusClaimedBy: uidKey,
         signupBonusCheckedAt: FieldValue.serverTimestamp(),
-        updatedAt: FieldValue.serverTimestamp()
+        updatedAt: FieldValue.serverTimestamp(),
+        ...profilePatch
       }, { merge: true });
 
       return {
@@ -573,7 +580,8 @@ async function grantWelcomeCreditOnce(db, FieldValue, {
       signupBonusPassDays: passDurationDays,
       signupBonusClaimedBy: uidKey,
       signupBonusCheckedAt: FieldValue.serverTimestamp(),
-      updatedAt: FieldValue.serverTimestamp()
+      updatedAt: FieldValue.serverTimestamp(),
+      ...profilePatch
     }, { merge: true });
 
     return {
@@ -683,25 +691,83 @@ async function resolveRecipientEmail(admin, uid, fallbackEmail) {
   return '';
 }
 
+function blankProfileText(value) {
+  return !String(value || '').trim();
+}
+
+function missingProfilePatch(prev, profile) {
+  const before = prev && typeof prev === 'object' ? prev : {};
+  const patch = {};
+  const email = String((profile && profile.email) || '').trim();
+  const displayName = String((profile && profile.displayName) || '').trim();
+  const photoURL = String((profile && profile.photoURL) || '').trim();
+  if (email && blankProfileText(before.email)) patch.email = email;
+  if (displayName && blankProfileText(before.displayName)) patch.displayName = displayName;
+  if (photoURL && blankProfileText(before.photoURL)) patch.photoURL = photoURL;
+  if (!before.createdAt && profile && profile.createdAt) patch.createdAt = profile.createdAt;
+  return patch;
+}
+
+function authProfileFallback(admin, user) {
+  const raw = user && user.metadata && user.metadata.creationTime;
+  let createdAt = null;
+  if (raw) {
+    const when = new Date(raw);
+    if (!Number.isNaN(when.getTime())) {
+      try { createdAt = admin.firestore.Timestamp.fromDate(when); } catch (_) { createdAt = null; }
+    }
+  }
+  return {
+    email: user && user.email,
+    displayName: user && (user.displayName || user.name),
+    photoURL: user && (user.photoURL || user.photoUrl),
+    createdAt
+  };
+}
+
 async function resolveUserProfile(db, admin, uid, fallback = {}) {
   let email = String((fallback && fallback.email) || '').trim();
   let displayName = String((fallback && (fallback.displayName || fallback.name)) || '').trim();
+  let photoURL = String((fallback && (fallback.photoURL || fallback.photoUrl)) || '').trim();
+  let createdAt = (fallback && fallback.createdAt) || null;
+  let hasCreatedAt = false;
   try {
     const userSnap = await db.collection('users').doc(uid).get();
     if (userSnap.exists) {
       const d = userSnap.data() || {};
       if (!email) email = String(d.email || '').trim();
       if (!displayName) displayName = String(d.displayName || d.name || '').trim();
+      if (!photoURL) photoURL = String(d.photoURL || '').trim();
+      if (d.createdAt) {
+        hasCreatedAt = true;
+        createdAt = null;
+      }
     }
   } catch (_) { /* optional */ }
-  if (!email || !displayName) {
+  if (!email || !displayName || !photoURL || !hasCreatedAt) {
     try {
       const rec = await admin.auth().getUser(uid);
       if (!email) email = String(rec.email || '').trim();
       if (!displayName) displayName = String(rec.displayName || '').trim();
+      if (!photoURL) photoURL = String(rec.photoURL || '').trim();
+      if (!hasCreatedAt && !createdAt && rec.metadata && rec.metadata.creationTime) {
+        const when = new Date(rec.metadata.creationTime);
+        if (!Number.isNaN(when.getTime())) createdAt = admin.firestore.Timestamp.fromDate(when);
+      }
     } catch (_) { /* optional */ }
   }
-  return { email, displayName };
+  return { email, displayName, photoURL, createdAt };
+}
+
+async function mergeMissingUserProfile(db, uid, profile) {
+  const ref = db.collection('users').doc(uid);
+  const snap = await ref.get();
+  const prev = snap.exists ? (snap.data() || {}) : {};
+  const patch = missingProfilePatch(prev, profile);
+  if (!Object.keys(patch).length) return false;
+  if (!prev.uid) patch.uid = uid;
+  await ref.set(patch, { merge: true });
+  return true;
 }
 
 /**
@@ -720,8 +786,7 @@ async function processWelcomeForAuthUser(db, admin, user, { sendMail } = {}) {
       return processWelcomeForDevice(db, admin, {
         uid,
         hwid,
-        email: user && user.email,
-        displayName: user && (user.displayName || user.name),
+        ...authProfileFallback(admin, user),
         sendMail
       });
     }
@@ -730,8 +795,7 @@ async function processWelcomeForAuthUser(db, admin, user, { sendMail } = {}) {
   return processWelcomeForDevice(db, admin, {
     uid,
     accountGrant: true,
-    email: user && user.email,
-    displayName: user && (user.displayName || user.name),
+    ...authProfileFallback(admin, user),
     sendMail
   });
 }
@@ -744,6 +808,8 @@ async function processWelcomeForDevice(db, admin, {
   hwid,
   email: emailIn,
   displayName: nameIn,
+  photoURL: photoIn,
+  createdAt: createdIn,
   sendMail,
   ipMasked,
   req,
@@ -773,10 +839,13 @@ async function processWelcomeForDevice(db, admin, {
 
   const profile = await resolveUserProfile(db, admin, uidKey, {
     email: emailIn,
-    displayName: nameIn
+    displayName: nameIn,
+    photoURL: photoIn,
+    createdAt: createdIn
   });
   const email = profile.email;
   const displayName = profile.displayName;
+  await mergeMissingUserProfile(db, uidKey, profile);
   const masked = String(ipMasked || (req ? maskIp(pickClientIp(req.headers || {}, req.ip || '')) : '') || '');
 
   // If already granted for this uid, skip credit; optionally retry email only.
@@ -874,6 +943,8 @@ async function processWelcomeForDevice(db, admin, {
     uid: uidKey,
     email,
     displayName,
+    photoURL: profile.photoURL,
+    createdAt: profile.createdAt,
     config,
     deviceFingerprint: fingerprint,
     normalizedHwid: normalized,

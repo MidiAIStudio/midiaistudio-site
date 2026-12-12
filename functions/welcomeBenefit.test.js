@@ -270,6 +270,10 @@ async function test2_new_pc_new_account_grants() {
   assert.strictEqual(out.amount, 0);
   assert.strictEqual(out.passGranted, true);
   assertWelcomePass(db, 'u_new');
+  const profile = db.store.get('users/u_new');
+  assert.strictEqual(profile.email, 'u_new@test.com');
+  assert.strictEqual(profile.displayName, 'u_new');
+  assert.strictEqual(profile.signupBonusStatus, 'granted_pass');
   assert.ok(claimDoc(db, hwid));
   assert.strictEqual(claimDoc(db, hwid).uid, 'u_new');
   assert.ok(!Object.prototype.hasOwnProperty.call(claimDoc(db, hwid), 'hwid'));

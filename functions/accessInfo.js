@@ -213,6 +213,46 @@ function buildAccessInfo({ headers, ip, language, clientType, lookupGeo }) {
   };
 }
 
+function textBlank(value) {
+  return !String(value || '').trim();
+}
+
+async function missingProfileFromVerifiedUser(adminNs, decoded, prevDoc) {
+  const prev = prevDoc && typeof prevDoc === 'object' ? prevDoc : {};
+  const patch = {};
+  const tokenEmail = String((decoded && decoded.email) || '').trim();
+  const tokenName = String((decoded && (decoded.name || decoded.displayName)) || '').trim();
+  const tokenPhoto = String((decoded && (decoded.picture || decoded.photoURL)) || '').trim();
+  if (textBlank(prev.email) && tokenEmail) patch.email = tokenEmail;
+  if (textBlank(prev.displayName) && tokenName) patch.displayName = tokenName;
+  if (textBlank(prev.photoURL) && tokenPhoto) patch.photoURL = tokenPhoto;
+
+  const needAuth = (textBlank(prev.email) && !patch.email)
+    || (textBlank(prev.displayName) && !patch.displayName)
+    || !prev.createdAt;
+  if (!needAuth || !decoded || !decoded.uid) return patch;
+  if (!adminNs || typeof adminNs.auth !== 'function') return patch;
+
+  let rec = null;
+  try {
+    rec = await adminNs.auth().getUser(decoded.uid);
+  } catch (_) {
+    rec = null;
+  }
+  if (!rec) return patch;
+  const authEmail = String(rec.email || '').trim();
+  const authName = String(rec.displayName || '').trim();
+  const authPhoto = String(rec.photoURL || '').trim();
+  if (textBlank(prev.email) && !patch.email && authEmail) patch.email = authEmail;
+  if (textBlank(prev.displayName) && !patch.displayName && authName) patch.displayName = authName;
+  if (textBlank(prev.photoURL) && !patch.photoURL && authPhoto) patch.photoURL = authPhoto;
+  if (!prev.createdAt && rec.metadata && rec.metadata.creationTime && adminNs.firestore && adminNs.firestore.Timestamp) {
+    const when = new Date(rec.metadata.creationTime);
+    if (!Number.isNaN(when.getTime())) patch.createdAt = adminNs.firestore.Timestamp.fromDate(when);
+  }
+  return patch;
+}
+
 async function recordUserAccessInfo(db, adminNs, decoded, req, lookupGeo) {
   const uid = decoded && decoded.uid;
   if (!uid) {
@@ -220,40 +260,45 @@ async function recordUserAccessInfo(db, adminNs, decoded, req, lookupGeo) {
   }
   const ref = db.collection('users').doc(uid);
   const snap = await ref.get();
-  const prev = snap.exists ? (snap.data() || {}).accessInfo : null;
-  if (shouldSkipAccessWrite(prev, Date.now())) {
+  const prevDoc = snap.exists ? (snap.data() || {}) : {};
+  const prev = prevDoc.accessInfo || null;
+  const accessSkipped = shouldSkipAccessWrite(prev, Date.now());
+  const profilePatch = await missingProfileFromVerifiedUser(adminNs, decoded, prevDoc);
+  if (accessSkipped && !Object.keys(profilePatch).length) {
     return { updated: false, throttled: true };
   }
 
-  const ip = pickClientIp(req.headers || {}, req.ip || '');
-  const body = req.body || {};
-  // Clients must not supply country/IP. Ignore spoof fields if present.
-  const accessInfo = buildAccessInfo({
-    headers: req.headers || {},
-    ip,
-    language: body.language,
-    clientType: body.clientType,
-    lookupGeo
-  });
-  const prevCode = prev ? normalizeCountryCode(prev.countryCode) : '';
-  if (!accessInfo.countryCode && prevCode) {
-    accessInfo.countryCode = prevCode;
-    accessInfo.countryName = prev.countryName || countryNameFor(prevCode);
-    if (!accessInfo.city && prev.city) accessInfo.city = prev.city;
-    if (!accessInfo.lastIpMasked && prev.lastIpMasked) accessInfo.lastIpMasked = prev.lastIpMasked;
+  const payload = { uid, ...profilePatch };
+  if (!accessSkipped) {
+    const ip = pickClientIp(req.headers || {}, req.ip || '');
+    const body = req.body || {};
+    // Clients must not supply country/IP. Ignore spoof fields if present.
+    const accessInfo = buildAccessInfo({
+      headers: req.headers || {},
+      ip,
+      language: body.language,
+      clientType: body.clientType,
+      lookupGeo
+    });
+    const prevCode = prev ? normalizeCountryCode(prev.countryCode) : '';
+    if (!accessInfo.countryCode && prevCode) {
+      accessInfo.countryCode = prevCode;
+      accessInfo.countryName = prev.countryName || countryNameFor(prevCode);
+      if (!accessInfo.city && prev.city) accessInfo.city = prev.city;
+      if (!accessInfo.lastIpMasked && prev.lastIpMasked) accessInfo.lastIpMasked = prev.lastIpMasked;
+    }
+    payload.accessInfo = {
+      ...accessInfo,
+      updatedAt: adminNs.firestore.FieldValue.serverTimestamp()
+    };
   }
 
-  await ref.set(
-    {
-      uid,
-      accessInfo: {
-        ...accessInfo,
-        updatedAt: adminNs.firestore.FieldValue.serverTimestamp()
-      }
-    },
-    { merge: true }
-  );
-  return { updated: true, throttled: false };
+  await ref.set(payload, { merge: true });
+  return {
+    updated: true,
+    throttled: accessSkipped,
+    profileFilled: Object.keys(profilePatch).length > 0
+  };
 }
 
 module.exports = {

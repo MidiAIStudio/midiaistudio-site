@@ -313,7 +313,113 @@ async function testKeepsPreviousCountryOnGeoFail() {
   assert.strictEqual(writes.length, 1);
   assert.strictEqual(writes[0].accessInfo.countryCode, 'KR');
   assert.strictEqual(writes[0].accessInfo.clientType, 'app');
+  assert.ok(!Object.prototype.hasOwnProperty.call(writes[0], 'email'));
   console.log('ok keepsPreviousCountryOnGeoFail');
+}
+
+async function testFillsBlankProfileWithoutOverwrite() {
+  const writes = [];
+  const stored = {
+    uid: 'u1',
+    email: 'keep@test.com',
+    displayName: 'Keep',
+    photoURL: 'https://example.com/a.png',
+    createdAt: { seconds: 1 },
+    signupBonusStatus: 'granted_pass',
+    deviceFingerprint: 'fp',
+    accessInfo: { updatedAt: { seconds: Math.floor(Date.now() / 1000) } }
+  };
+  const db = {
+    collection() {
+      return {
+        doc() {
+          return {
+            async get() { return { exists: true, data: () => stored }; },
+            async set(data) { writes.push(data); }
+          };
+        }
+      };
+    }
+  };
+  const adminNs = {
+    firestore: {
+      FieldValue: { serverTimestamp: () => 'TS' },
+      Timestamp: { fromDate: (d) => ({ from: d.toISOString() }) }
+    },
+    auth() {
+      return {
+        async getUser() {
+          throw new Error('should not read auth when profile is complete');
+        }
+      };
+    }
+  };
+  const skipped = await recordUserAccessInfo(
+    db,
+    adminNs,
+    { uid: 'u1', email: '', name: '', picture: '' },
+    { headers: {}, body: {} },
+    () => null
+  );
+  assert.strictEqual(skipped.throttled, true);
+  assert.strictEqual(writes.length, 0);
+
+  const blankWrites = [];
+  const blank = {
+    uid: 'u2',
+    signupBonusStatus: 'granted_pass',
+    deviceFingerprint: 'fp2',
+    accessInfo: { updatedAt: { seconds: Math.floor(Date.now() / 1000) } }
+  };
+  const dbBlank = {
+    collection() {
+      return {
+        doc() {
+          return {
+            async get() { return { exists: true, data: () => blank }; },
+            async set(data) { blankWrites.push(data); }
+          };
+        }
+      };
+    }
+  };
+  const adminBlank = {
+    firestore: {
+      FieldValue: { serverTimestamp: () => 'TS' },
+      Timestamp: { fromDate: (d) => ({ iso: d.toISOString() }) }
+    },
+    auth() {
+      return {
+        async getUser(uid) {
+          assert.strictEqual(uid, 'u2');
+          return {
+            email: 'filled@test.com',
+            displayName: 'Filled',
+            photoURL: 'https://example.com/b.png',
+            metadata: { creationTime: '2026-12-01T00:00:00.000Z' }
+          };
+        }
+      };
+    }
+  };
+  const filled = await recordUserAccessInfo(
+    dbBlank,
+    adminBlank,
+    { uid: 'u2' },
+    { headers: {}, body: {} },
+    () => null
+  );
+  assert.strictEqual(filled.throttled, true);
+  assert.strictEqual(filled.profileFilled, true);
+  assert.strictEqual(blankWrites.length, 1);
+  assert.strictEqual(blankWrites[0].email, 'filled@test.com');
+  assert.strictEqual(blankWrites[0].displayName, 'Filled');
+  assert.strictEqual(blankWrites[0].photoURL, 'https://example.com/b.png');
+  assert.strictEqual(blankWrites[0].createdAt.iso, '2026-12-01T00:00:00.000Z');
+  assert.ok(!Object.prototype.hasOwnProperty.call(blankWrites[0], 'accessInfo'));
+  assert.ok(!Object.prototype.hasOwnProperty.call(blankWrites[0], 'signupBonusStatus'));
+  assert.ok(!Object.prototype.hasOwnProperty.call(blankWrites[0], 'deviceFingerprint'));
+  console.log('ok fillsBlankProfileWithoutOverwrite');
 }
 
 testMaskIp();
@@ -327,6 +433,7 @@ testLiveGeoip();
 testRecordWriteMasksIp()
   .then(testIgnoresClientCountryAndUid)
   .then(testKeepsPreviousCountryOnGeoFail)
+  .then(testFillsBlankProfileWithoutOverwrite)
   .then(() => {
   console.log('accessInfo tests passed');
 }).catch((err) => {
