@@ -335,7 +335,7 @@ async function test6_other_pc_new_account_grants() {
   assertWelcomePass(db, 'u_pc2');
 }
 
-async function test7_auth_oncreate_grants_without_app() {
+async function test7_auth_oncreate_waits_for_hwid() {
   const db = memoryDb();
   await setConfig(db, { enabled: true, creditAmount: 5, emailEnabled: false });
   const out = await welcomeBenefit.processWelcomeForAuthUser(
@@ -344,24 +344,36 @@ async function test7_auth_oncreate_grants_without_app() {
     { uid: 'u_auth', email: 'a@test.com', displayName: 'Auth' },
     {}
   );
-  assert.strictEqual(out.granted, true);
-  assert.strictEqual(out.amount, 0);
-  assertWelcomePass(db, 'u_auth');
+  assert.strictEqual(out.granted, false);
+  assert.strictEqual(out.pending, true);
+  assert.notStrictEqual(licensePlan(db, 'u_auth'), 'period');
+  assert.strictEqual(grantDoc(db, 'u_auth').pendingDevice, true);
   const again = await welcomeBenefit.processWelcomeForAuthUser(
     db,
     makeAdmin(),
     { uid: 'u_auth', email: 'a@test.com' },
     {}
   );
-  assert.strictEqual(again.alreadyGranted, true);
-  assertWelcomePass(db, 'u_auth');
+  assert.strictEqual(again.granted, false);
+  assert.strictEqual(again.pending, true);
+  const hwid = fakeHwid('pc-after-signup');
+  await db.collection('licenses').doc('u_auth').set({ hwid: normalizeHwid(hwid) }, { merge: true });
   const bound = await welcomeBenefit.processWelcomeOnLicenseHwidWrite(db, makeAdmin(), {
     uid: 'u_auth',
-    beforeData: { plan: 'period', hwid: '' },
-    afterData: { plan: 'period', hwid: fakeHwid('pc-after-signup') }
+    beforeData: { hwid: '' },
+    afterData: { hwid }
   });
-  assert.strictEqual(bound.alreadyGranted, true);
+  assert.strictEqual(bound.granted, true);
   assertWelcomePass(db, 'u_auth');
+  const expires = db.store.get('licenses/u_auth').expiresAt;
+  const rebound = await welcomeBenefit.processWelcomeOnLicenseHwidWrite(db, makeAdmin(), {
+    uid: 'u_auth',
+    beforeData: { hwid: '' },
+    afterData: { hwid }
+  });
+  assert.notStrictEqual(rebound.granted, true);
+  assert.strictEqual(db.store.get('licenses/u_auth').expiresAt, expires);
+  assert.strictEqual(claimDoc(db, hwid).uid, 'u_auth');
 }
 
 async function test8_license_hwid_write_grants() {
@@ -878,6 +890,107 @@ async function test32_welcome_never_writes_license_keys() {
   assert.ok(lic.expiresAt);
 }
 
+async function test33_pending_signups_grant_once_per_hwid() {
+  const db = memoryDb();
+  const hwid = fakeHwid('pc-hole');
+  await setConfig(db, { enabled: true, creditAmount: 5, emailEnabled: false });
+  const first = await welcomeBenefit.processWelcomeForAuthUser(
+    db, makeAdmin(), { uid: 'acct_a', email: 'a@test.com', displayName: 'A' }, {}
+  );
+  const second = await welcomeBenefit.processWelcomeForAuthUser(
+    db, makeAdmin(), { uid: 'acct_b', email: 'b@test.com', displayName: 'B' }, {}
+  );
+  assert.strictEqual(first.pending, true);
+  assert.strictEqual(second.pending, true);
+  assert.strictEqual(first.granted, false);
+  assert.strictEqual(second.granted, false);
+  assert.notStrictEqual(licensePlan(db, 'acct_a'), 'period');
+  assert.notStrictEqual(licensePlan(db, 'acct_b'), 'period');
+
+  await db.collection('licenses').doc('acct_a').set({ hwid: normalizeHwid(hwid), plan: 'trial' }, { merge: true });
+  const boundA = await welcomeBenefit.processWelcomeOnLicenseHwidWrite(db, makeAdmin(), {
+    uid: 'acct_a',
+    beforeData: { hwid: '' },
+    afterData: { hwid }
+  });
+  assert.strictEqual(boundA.granted, true);
+  assertWelcomePass(db, 'acct_a');
+  const expires = db.store.get('licenses/acct_a').expiresAt;
+  assert.strictEqual(claimDoc(db, hwid).uid, 'acct_a');
+
+  await db.collection('licenses').doc('acct_b').set({ hwid: normalizeHwid(hwid), plan: 'trial' }, { merge: true });
+  const boundB = await welcomeBenefit.processWelcomeOnLicenseHwidWrite(db, makeAdmin(), {
+    uid: 'acct_b',
+    beforeData: { hwid: '' },
+    afterData: { hwid }
+  });
+  assert.strictEqual(boundB.skippedDeviceClaimed, true);
+  assert.strictEqual(boundB.granted, false);
+  assert.strictEqual(licensePlan(db, 'acct_a'), 'period');
+  assert.strictEqual(licensePlan(db, 'acct_b'), 'trial');
+  assert.strictEqual(db.store.get('licenses/acct_a').expiresAt, expires);
+  assert.strictEqual(normalizeHwid(db.store.get('licenses/acct_b').hwid), normalizeHwid(hwid));
+  assert.strictEqual(claimDoc(db, hwid).uid, 'acct_a');
+  assert.strictEqual(walletBalance(db, 'acct_b'), 0);
+
+  await db.collection('licenses').doc('acct_a').set({ hwid: '' }, { merge: true });
+  await db.collection('licenses').doc('acct_a').set({ hwid: normalizeHwid(hwid) }, { merge: true });
+  const rebound = await welcomeBenefit.processWelcomeOnLicenseHwidWrite(db, makeAdmin(), {
+    uid: 'acct_a',
+    beforeData: { hwid: '' },
+    afterData: { hwid }
+  });
+  assert.notStrictEqual(rebound.granted, true);
+  assert.strictEqual(db.store.get('licenses/acct_a').expiresAt, expires);
+  assert.strictEqual(grantDoc(db, 'acct_a').passGranted, true);
+
+  const paid = await welcomeBenefit.processWelcomeForAuthUser(
+    db, makeAdmin(), { uid: 'acct_c', email: 'c@test.com', displayName: 'C' }, {}
+  );
+  assert.strictEqual(paid.pending, true);
+  await db.collection('licenses').doc('acct_c').set({
+    hwid: normalizeHwid(hwid),
+    plan: 'period',
+    method: 'kakaopay',
+    status: 'active',
+    passProductId: 'PASS_30D'
+  });
+  const boundC = await welcomeBenefit.processWelcomeOnLicenseHwidWrite(db, makeAdmin(), {
+    uid: 'acct_c',
+    beforeData: { hwid: '' },
+    afterData: { hwid, plan: 'period', method: 'kakaopay' }
+  });
+  assert.strictEqual(boundC.granted, false);
+  assert.strictEqual(licensePlan(db, 'acct_c'), 'period');
+  assert.strictEqual(db.store.get('licenses/acct_c').method, 'kakaopay');
+  assert.strictEqual(db.store.get('licenses/acct_c').passProductId, 'PASS_30D');
+
+  const race = memoryDb();
+  const raceHwid = fakeHwid('pc-race-pending');
+  await setConfig(race, { enabled: true, creditAmount: 5, emailEnabled: false });
+  for (const uid of ['r1', 'r2', 'r3']) {
+    const pending = await welcomeBenefit.processWelcomeForAuthUser(
+      race, makeAdmin(), { uid, email: `${uid}@test.com`, displayName: uid }, {}
+    );
+    assert.strictEqual(pending.pending, true);
+    assert.strictEqual(pending.granted, false);
+    await race.collection('licenses').doc(uid).set({
+      hwid: normalizeHwid(raceHwid),
+      plan: 'trial'
+    }, { merge: true });
+  }
+  const raced = await Promise.all(['r1', 'r2', 'r3'].map((uid) => (
+    welcomeBenefit.processWelcomeOnLicenseHwidWrite(race, makeAdmin(), {
+      uid,
+      beforeData: { hwid: '' },
+      afterData: { hwid: raceHwid }
+    })
+  )));
+  assert.strictEqual(raced.filter((row) => row.granted).length, 1);
+  assert.strictEqual(['r1', 'r2', 'r3'].filter((uid) => licensePlan(race, uid) === 'period').length, 1);
+  assert.strictEqual(claimDoc(race, raceHwid).uid, raced.find((row) => row.granted).uid || '');
+}
+
 async function main() {
   configureDeviceFingerprint({ secret: TEST_HMAC });
   const tests = [
@@ -887,7 +1000,7 @@ async function main() {
     ['TEST4 same account relogin → no extra', test4_same_account_relogin_no_extra],
     ['TEST5 concurrent UIDs → max 5 once', test5_concurrent_two_uids_one_grant],
     ['TEST6 other PC + new account → 5', test6_other_pc_new_account_grants],
-    ['TEST7 auth onCreate grants without app', test7_auth_oncreate_grants_without_app],
+    ['TEST7 auth onCreate waits for HWID', test7_auth_oncreate_waits_for_hwid],
     ['TEST8 license HWID write grants', test8_license_hwid_write_grants],
     ['TEST9 credit+email', test9_credit_and_email],
     ['TEST10 smtp fail keeps credit', test10_smtp_fail_keeps_credit],
@@ -912,7 +1025,8 @@ async function main() {
     ['TEST29 trial migration credits unchanged', test29_migration_trial_credits_unchanged],
     ['TEST30 migration idempotent', test30_migration_idempotent],
     ['TEST31 dry-run stats no writes', test31_dry_run_no_writes_and_stats],
-    ['TEST32 welcome never mutates license fields', test32_welcome_never_writes_license_keys]
+    ['TEST32 welcome never mutates license fields', test32_welcome_never_writes_license_keys],
+    ['TEST33 pending signups grant once per HWID', test33_pending_signups_grant_once_per_hwid]
   ];
   for (const [name, fn] of tests) {
     configureDeviceFingerprint({ secret: TEST_HMAC });

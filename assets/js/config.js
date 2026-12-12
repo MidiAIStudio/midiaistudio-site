@@ -1,5 +1,5 @@
 window.MIDIAI_CONFIG = {
-  buildTag: "v131-seoul-fn-10",
+  buildTag: "v132-welcome-pending",
   seo: {
     // Paste Google Search Console HTML tag verification code value here
     googleSiteVerification: "",

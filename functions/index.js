@@ -2294,8 +2294,8 @@ exports.ensureTrialLicenseOnUserWrite = functionsV1
   });
 
 /**
- * Welcome Benefit — grant on account create, before the app is opened.
- * A later HWID bind does not grant the same account again.
+ * Welcome Benefit — account create records pending until a verified HWID exists.
+ * The pass itself is decided by onLicenseHwidWelcomeBenefit.
  */
 exports.onAuthUserCreatedWelcomeBenefit = functionsV1
   .region('us-central1', 'asia-northeast3')
@@ -2319,6 +2319,7 @@ exports.onAuthUserCreatedWelcomeBenefit = functionsV1
         skipped: !!(out && out.skipped),
         reason: out && out.reason,
         granted: !!(out && out.granted),
+        pending: !!(out && out.pending),
         alreadyGranted: !!(out && out.alreadyGranted),
         skippedDeviceClaimed: !!(out && out.skippedDeviceClaimed),
         emailSent: !!(out && out.emailSent),

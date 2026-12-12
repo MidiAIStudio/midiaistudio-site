@@ -10,7 +10,9 @@
  * - Per-UID record: welcome_credit_grants/{uid} (email retry / idempotency)
  * - Active policy: grant PASS_3D (72h Full period) — not free credits.
  * - Legacy creditAmount in config is ignored for grants (kept for email templates).
- * - Grant path: Auth onCreate (no app open). Same-PC device claim still blocks repeats.
+ * - Website signup without HWID records pending only. The pass starts when
+ *   Studio binds a verified HWID. Account history, device history, and the
+ *   license write share one transaction. Existing passes are not revoked.
  * - Email failure never rolls back the pass; CF retry may email-only
  */
 
@@ -214,6 +216,33 @@ async function loadConfig(db) {
  * Find sibling UIDs that already received a welcome credit (legacy UID grants
  * before device claims). Uses stored HWID equality — same physical device.
  */
+function grantSortMillis(value) {
+  if (!value) return 0;
+  if (typeof value.toMillis === 'function') return value.toMillis();
+  if (typeof value.toDate === 'function') {
+    const date = value.toDate();
+    return date instanceof Date ? date.getTime() : 0;
+  }
+  if (value instanceof Date) return value.getTime();
+  if (typeof value.seconds === 'number') return value.seconds * 1000;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function grantCountsAsDeviceBenefit(data) {
+  if (!data || data.skippedDeviceClaimed === true || data.skippedExistingPaid === true) return false;
+  if (data.pendingDevice === true) return false;
+  const amount = Number(data.amount || 0) || 0;
+  return amount > 0 || data.creditGranted === true || data.passGranted === true;
+}
+
+function isPendingWelcomeGrant(data) {
+  if (!data || data.pendingDevice !== true) return false;
+  return !grantCountsAsDeviceBenefit(data)
+    && data.skippedDeviceClaimed !== true
+    && data.skippedExistingPaid !== true;
+}
+
 async function findLegacyDeviceClaimant(db, normalizedHwid, excludeUid) {
   if (!normalizedHwid) return null;
   try {
@@ -221,25 +250,57 @@ async function findLegacyDeviceClaimant(db, normalizedHwid, excludeUid) {
       .where('hwid', '==', normalizedHwid)
       .limit(25)
       .get();
+    let earliest = null;
     for (const doc of licSnap.docs || []) {
       const sibUid = String(doc.id || '').trim();
       if (!sibUid || sibUid === excludeUid) continue;
       const g = await db.collection(GRANT_COLLECTION).doc(sibUid).get();
       if (!g.exists) continue;
-      const amount = Number((g.data() || {}).amount || 0) || 0;
-      if (amount > 0 || (g.data() || {}).creditGranted === true) {
-        return {
-          uid: sibUid,
-          amount,
-          grantedAt: (g.data() || {}).grantedAt || null,
-          legacy: true
-        };
+      const data = g.data() || {};
+      if (!grantCountsAsDeviceBenefit(data)) continue;
+      const candidate = {
+        uid: sibUid,
+        amount: Number(data.amount || 0) || 0,
+        grantedAt: data.grantedAt || null,
+        passGranted: data.passGranted === true,
+        legacy: true
+      };
+      if (!earliest || grantSortMillis(candidate.grantedAt) < grantSortMillis(earliest.grantedAt)) {
+        earliest = candidate;
       }
     }
+    return earliest;
   } catch (err) {
     console.warn('welcomeBenefit.legacyClaimScan', err && err.message);
   }
   return null;
+}
+
+async function deviceBenefitOwnerInTransaction(tx, db, normalizedHwid, excludeUid) {
+  if (!normalizedHwid) return null;
+  const licSnap = await tx.get(
+    db.collection('licenses').where('hwid', '==', normalizedHwid).limit(25)
+  );
+  let earliest = null;
+  for (const doc of licSnap.docs || []) {
+    const sibUid = String(doc.id || '').trim();
+    if (!sibUid || sibUid === excludeUid) continue;
+    const grantSnap = await tx.get(db.collection(GRANT_COLLECTION).doc(sibUid));
+    if (!grantSnap.exists) continue;
+    const data = grantSnap.data() || {};
+    if (!grantCountsAsDeviceBenefit(data)) continue;
+    const candidate = {
+      uid: sibUid,
+      amount: Number(data.amount || 0) || 0,
+      grantedAt: data.grantedAt || null,
+      passGranted: data.passGranted === true,
+      legacy: true
+    };
+    if (!earliest || grantSortMillis(candidate.grantedAt) < grantSortMillis(earliest.grantedAt)) {
+      earliest = candidate;
+    }
+  }
+  return earliest;
 }
 
 async function writeSignupBonusAudit(db, FieldValue, {
@@ -319,7 +380,7 @@ async function grantWelcomeCreditOnce(db, FieldValue, {
   const legacyUid = legacyClaimant && legacyClaimant.uid ? String(legacyClaimant.uid) : '';
 
   return db.runTransaction(async (tx) => {
-    // Read license for paid-plan guard only — never write licenses from this path.
+    // Reads finish before any write. A completed grant only backfills a missing device claim.
     const [grantSnap, claimSnap, licSnap, userSnap] = await Promise.all([
       tx.get(grantRef),
       tx.get(claimRef),
@@ -329,12 +390,27 @@ async function grantWelcomeCreditOnce(db, FieldValue, {
     const userPrev = userSnap.exists ? (userSnap.data() || {}) : {};
     const profilePatch = missingProfilePatch(userPrev, { email, displayName, photoURL, createdAt });
 
-    if (grantSnap.exists) {
+    if (grantSnap.exists && !isPendingWelcomeGrant(grantSnap.data() || {})) {
       const g = grantSnap.data() || {};
+      const claimUid = claimSnap.exists ? String((claimSnap.data() || {}).uid || '') : '';
+      if (grantCountsAsDeviceBenefit(g) && !claimUid) {
+        tx.set(claimRef, {
+          uid: uidKey,
+          claimedUid: uidKey,
+          claimed: true,
+          deviceFingerprint: fingerprint,
+          grantedAt: g.grantedAt || FieldValue.serverTimestamp(),
+          amount: Number(g.amount || 0) || 0,
+          passGranted: g.passGranted === true,
+          source: LEDGER_ORIGIN,
+          adoptedFromAccountGrant: true,
+          creditSystemVersion: creditWalletV2.CREDIT_SYSTEM_VERSION
+        }, { merge: true });
+      }
       return {
         granted: false,
         alreadyGranted: true,
-        skippedDeviceClaimed: false,
+        skippedDeviceClaimed: !!g.skippedDeviceClaimed,
         skippedExistingPaid: !!g.skippedExistingPaid,
         amount: Number(g.amount || 0) || 0,
         emailEnabled: !!g.emailEnabled,
@@ -345,9 +421,12 @@ async function grantWelcomeCreditOnce(db, FieldValue, {
         ledgerId: String(g.ledgerId || ledgerIdForUid(uidKey)),
         balance: null,
         deviceFingerprint: fingerprint,
-        claimedByUid: String(g.deviceClaimUid || g.uid || uidKey)
+        claimedByUid: String(g.deviceClaimUid || claimUid || g.uid || uidKey)
       };
     }
+
+    const inTxLegacy = await deviceBenefitOwnerInTransaction(tx, db, normalizedHwid, uidKey);
+    const legacyOwnerUid = inTxLegacy && inTxLegacy.uid ? String(inTxLegacy.uid) : legacyUid;
 
     const licData = licSnap.exists ? (licSnap.data() || {}) : {};
     const licensePlan = String(licData.plan || '').toLowerCase();
@@ -356,18 +435,18 @@ async function grantWelcomeCreditOnce(db, FieldValue, {
     const existingClaim = claimSnap.exists ? (claimSnap.data() || {}) : null;
     const claimedByOther = !!(
       (existingClaim && existingClaim.uid && String(existingClaim.uid) !== uidKey)
-      || (legacyUid && legacyUid !== uidKey)
+      || (legacyOwnerUid && legacyOwnerUid !== uidKey)
     );
 
     if (claimedByOther) {
       const claimedByUid = String(
-        (existingClaim && existingClaim.uid) || legacyUid || ''
+        (existingClaim && existingClaim.uid) || legacyOwnerUid || ''
       );
       // Ensure claim doc exists (adopt legacy) without granting credits.
-      if (!claimSnap.exists && legacyUid) {
+      if (!claimSnap.exists && legacyOwnerUid) {
         tx.set(claimRef, {
-          uid: legacyUid,
-          claimedUid: legacyUid,
+          uid: legacyOwnerUid,
+          claimedUid: legacyOwnerUid,
           claimed: true,
           deviceFingerprint: fingerprint,
           grantedAt: FieldValue.serverTimestamp(),
@@ -397,6 +476,7 @@ async function grantWelcomeCreditOnce(db, FieldValue, {
         emailSentAt: null,
         emailError: '',
         ledgerId: '',
+        pendingDevice: false,
         creditSystemVersion: creditWalletV2.CREDIT_SYSTEM_VERSION,
         ipMasked: String(ipMasked || '')
       });
@@ -471,6 +551,7 @@ async function grantWelcomeCreditOnce(db, FieldValue, {
         ledgerId: '',
         creditSystemVersion: creditWalletV2.CREDIT_SYSTEM_VERSION,
         ipMasked: String(ipMasked || ''),
+        pendingDevice: false,
         licensePlan
       });
       tx.set(userRef, {
@@ -551,6 +632,7 @@ async function grantWelcomeCreditOnce(db, FieldValue, {
       amount: 0,
       creditGranted: false,
       passGranted: true,
+      pendingDevice: false,
       passProductId,
       passDurationDays,
       skippedDeviceClaimed: false,
@@ -770,10 +852,62 @@ async function mergeMissingUserProfile(db, uid, profile) {
   return true;
 }
 
+async function recordWelcomePending(db, FieldValue, {
+  uid,
+  email,
+  displayName,
+  photoURL,
+  createdAt,
+  config
+}) {
+  const uidKey = String(uid || '').trim();
+  const grantRef = db.collection(GRANT_COLLECTION).doc(uidKey);
+  const userRef = db.collection('users').doc(uidKey);
+  const configVersion = Math.max(1, Number(config && config.configVersion || 1) || 1);
+  return db.runTransaction(async (tx) => {
+    const [grantSnap, userSnap] = await Promise.all([tx.get(grantRef), tx.get(userRef)]);
+    const prev = grantSnap.exists ? (grantSnap.data() || {}) : null;
+    if (prev && !isPendingWelcomeGrant(prev)) {
+      return {
+        pending: false,
+        alreadyGranted: true,
+        granted: false,
+        skippedDeviceClaimed: !!prev.skippedDeviceClaimed
+      };
+    }
+    if (prev && isPendingWelcomeGrant(prev)) {
+      return { pending: true, alreadyGranted: false, granted: false };
+    }
+    const userPrev = userSnap.exists ? (userSnap.data() || {}) : {};
+    const profilePatch = missingProfilePatch(userPrev, { email, displayName, photoURL, createdAt });
+    tx.set(grantRef, {
+      uid: uidKey,
+      email: String(email || ''),
+      displayName: String(displayName || ''),
+      pendingDevice: true,
+      passGranted: false,
+      creditGranted: false,
+      skippedDeviceClaimed: false,
+      skippedExistingPaid: false,
+      amount: 0,
+      source: LEDGER_ORIGIN,
+      configVersion,
+      pendingAt: FieldValue.serverTimestamp()
+    });
+    tx.set(userRef, {
+      uid: uidKey,
+      signupBonusStatus: 'pending_device',
+      signupBonusGranted: false,
+      updatedAt: FieldValue.serverTimestamp(),
+      ...profilePatch
+    }, { merge: true });
+    return { pending: true, alreadyGranted: false, granted: false };
+  });
+}
+
 /**
- * Auth onCreate — grant the configured welcome credits as soon as the
- * account exists. Opening the app is not required. If this PC was already
- * bound on another account, the device path still blocks a second grant.
+ * Auth onCreate — without a verified HWID the welcome pass stays pending.
+ * Studio's first successful HWID bind decides the grant.
  */
 async function processWelcomeForAuthUser(db, admin, user, { sendMail } = {}) {
   const uid = String((user && user.uid) || '').trim();
@@ -848,91 +982,25 @@ async function processWelcomeForDevice(db, admin, {
   await mergeMissingUserProfile(db, uidKey, profile);
   const masked = String(ipMasked || (req ? maskIp(pickClientIp(req.headers || {}, req.ip || '')) : '') || '');
 
-  // If already granted for this uid, skip credit; optionally retry email only.
-  const existing = await db.collection(GRANT_COLLECTION).doc(uidKey).get();
-  if (existing.exists) {
-    const g = existing.data() || {};
-    if (g.emailSent) {
-      return {
-        ok: true,
-        alreadyGranted: true,
-        emailSent: true,
-        uid: uidKey,
-        amount: Number(g.amount || 0) || 0,
-        skippedDeviceClaimed: !!g.skippedDeviceClaimed,
-        deviceFingerprint: fingerprint
-      };
-    }
-    if (!g.emailEnabled) {
-      return {
-        ok: true,
-        alreadyGranted: true,
-        emailSkipped: true,
-        uid: uidKey,
-        amount: Number(g.amount || 0) || 0,
-        skippedDeviceClaimed: !!g.skippedDeviceClaimed,
-        deviceFingerprint: fingerprint
-      };
-    }
-    const to = await resolveRecipientEmail(admin, uidKey, g.email || email);
-    if (!to) {
-      await markEmailResult(db, FieldValue, uidKey, { ok: false, error: 'NO_EMAIL' });
-      return {
-        ok: true,
-        alreadyGranted: true,
-        emailSent: false,
-        code: 'NO_EMAIL',
-        uid: uidKey,
-        amount: Number(g.amount || 0) || 0,
-        deviceFingerprint: fingerprint
-      };
-    }
-    const emailClaim = await claimWelcomeEmailSend(db, FieldValue, uidKey);
-    if (!emailClaim.ok) {
-      return {
-        ok: true,
-        alreadyGranted: true,
-        emailSent: emailClaim.reason === 'sent',
-        emailSkipped: emailClaim.reason === 'claimed',
-        uid: uidKey,
-        amount: Number(g.amount || 0) || 0,
-        deviceFingerprint: fingerprint
-      };
-    }
-    try {
-      await sendWelcomeEmail({
-        sendMail,
-        to,
-        subjectTemplate: g.emailSubject || config.emailSubject,
-        bodyTemplate: g.emailBody || config.emailBody,
-        name: g.displayName || displayName,
-        email: to,
-        days: Number(g.passDurationDays || config.passDurationDays || WELCOME_PASS_DURATION_DAYS_DEFAULT) || WELCOME_PASS_DURATION_DAYS_DEFAULT
-      });
-      await markEmailResult(db, FieldValue, uidKey, { ok: true });
-      return {
-        ok: true,
-        alreadyGranted: true,
-        emailSent: true,
-        emailRetried: true,
-        uid: uidKey,
-        amount: Number(g.amount || 0) || 0,
-        deviceFingerprint: fingerprint
-      };
-    } catch (err) {
-      const code = err.code || 'SEND_FAILED';
-      await markEmailResult(db, FieldValue, uidKey, { ok: false, error: code });
-      console.warn('welcomeBenefit.emailRetry', { uid: uidKey, code, message: err.message });
-      return {
-        ok: true,
-        alreadyGranted: true,
-        emailSent: false,
-        code,
-        uid: uidKey,
-        amount: Number(g.amount || 0) || 0,
-        deviceFingerprint: fingerprint
-      };
-    }
+  if (accountOnly) {
+    const pending = await recordWelcomePending(db, FieldValue, {
+      uid: uidKey,
+      email,
+      displayName,
+      photoURL: profile.photoURL,
+      createdAt: profile.createdAt,
+      config
+    });
+    return {
+      ok: true,
+      pending: !!pending.pending,
+      granted: false,
+      alreadyGranted: !!pending.alreadyGranted,
+      skippedDeviceClaimed: !!pending.skippedDeviceClaimed,
+      amount: 0,
+      uid: uidKey,
+      deviceFingerprint: ''
+    };
   }
 
   const legacyClaimant = accountOnly

@@ -10152,7 +10152,8 @@ function adminSameDeviceAccounts(user){
   });
 }
 function adminSignupBonusGrantedLabel(user){
-  if(user?.signupBonusGranted === true || user?.signupBonusStatus === 'granted') return '지급됨';
+  if(user?.signupBonusStatus === 'pending_device') return '지급 대기';
+  if(user?.signupBonusGranted === true || user?.signupBonusStatus === 'granted' || user?.signupBonusStatus === 'granted_pass') return '지급됨';
   if(user?.signupBonusStatus === 'skipped_device_claimed' || user?.signupBonusGranted === false){
     if(user?.signupBonusStatus === 'skipped_device_claimed') return '미지급 (동일 기기)';
     if(user?.signupBonusCheckedAt) return '미지급';
