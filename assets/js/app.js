@@ -279,6 +279,7 @@ let adminCrmExpandedHwid = new Set();
 let adminCrmOrderOpen = new Set();
 let adminCrmOrderDrawerOpen = null;
 let adminCrmLicenseOpen = '';
+let adminLicenseEditDraft = null;
 const ADMIN_CRM_PAGE_SIZE = 15;
 const ADMIN_CRM_ROW_H = 48;
 let adminCrmHwidRevealed = false;
@@ -1324,6 +1325,7 @@ function refreshAdminLicenseViews(uid){
     }
   }catch(_){ /* ignore */ }
   try{
+    if(adminLicenseEditDraft && adminLicenseEditDraft.uid===s) adminLicenseEditDraft=null;
     if(typeof paintAdminCrmPagedList==='function') paintAdminCrmPagedList();
     else renderAdminUserTable({ keepOrder: true });
   }catch(_){
@@ -10981,11 +10983,17 @@ function renderAdminUserTable(opts={}){
     box.dataset.pageBound='1';
     box.addEventListener('click', onAdminCrmListClick);
     box.addEventListener('change', onAdminCrmListChange);
+    box.addEventListener('input', onAdminCrmListInput);
   }
   const pager=$('adminCrmPager');
   if(pager && !pager.dataset.bound){
     pager.dataset.bound='1';
     pager.addEventListener('click', onAdminCrmPagerClick);
+  }
+  if(adminCrmLicensePaintHeld(opts)){
+    refreshAdminLicenseCreditCells();
+    renderAdminPaymentsTable();
+    return;
   }
   paintAdminCrmPagedList();
   renderAdminPaymentsTable();
@@ -11013,8 +11021,41 @@ function adminCrmTotalPages(){
   }
   return Math.max(1, Math.ceil(adminCrmFilteredRows.length / ADMIN_CRM_PAGE_SIZE));
 }
+function adminLicenseEditWrap(){
+  const uid=String(adminCrmLicenseOpen||'').trim();
+  if(!uid) return null;
+  const safe=(typeof CSS!=='undefined' && typeof CSS.escape==='function') ? CSS.escape(uid) : uid.replace(/"/g,'');
+  return document.querySelector(`.admin-license-expand-inner[data-license-uid="${safe}"]`);
+}
+function captureAdminLicenseEditDraft(){
+  const wrap=adminLicenseEditWrap();
+  if(!wrap) return;
+  const uid=String(wrap.getAttribute('data-license-uid')||'').trim();
+  if(!uid) return;
+  adminLicenseEditDraft={
+    uid,
+    plan: wrap.querySelector('[data-lic-plan]')?.value || '',
+    starts: wrap.querySelector('[data-lic-starts]')?.value || '',
+    expires: wrap.querySelector('[data-lic-expires]')?.value || '',
+    passProductId: wrap.querySelector('[data-lic-pass-product]')?.value || '',
+    creditAmount: wrap.querySelector('[data-lic-credit-amount]')?.value ?? '',
+    creditReason: wrap.querySelector('[data-lic-credit-reason]')?.value ?? ''
+  };
+}
+function adminLicenseDraftFor(uid){
+  if(!adminLicenseEditDraft || adminLicenseEditDraft.uid !== String(uid||'')) return null;
+  return adminLicenseEditDraft;
+}
+function adminCrmLicensePaintHeld(opts={}){
+  if(opts.forcePaint || opts.resort || opts.keepOrder) return false;
+  if(adminCrmMode()!=='license' || !adminCrmLicenseOpen) return false;
+  const box=$('adminUserList');
+  if(!box || !box.querySelector('.admin-license-expand-inner')) return false;
+  return (adminCrmFilteredRows||[]).some(u=>String(u?.uid||'')===String(adminCrmLicenseOpen));
+}
 function paintAdminCrmPagedList(){
   parkAdminCrmDetail();
+  if(adminCrmMode()==='license') captureAdminLicenseEditDraft();
   const box=$('adminUserList'); if(!box || !adminCrmFilteredRows.length) return;
   const total = adminCrmFilteredRows.length;
   const pages = adminCrmTotalPages();
@@ -11110,9 +11151,13 @@ function adminCrmLicenseRowHtml(u){
 function adminCrmLicenseExpandInnerHtml(u, view){
   const uid=u.uid;
   const lic=(view||u.licenseView||adminLicenseView(u)).license;
-  const plan=view?.plan || normalizePlan(lic) || 'trial';
-  const start=toDateInputValue(lic?.startsAt);
-  const end=toDateInputValue(lic?.expiresAt);
+  const draft=adminLicenseDraftFor(uid);
+  const plan=draft?.plan || view?.plan || normalizePlan(lic) || 'trial';
+  const start=draft ? draft.starts : toDateInputValue(lic?.startsAt);
+  const end=draft ? draft.expires : toDateInputValue(lic?.expiresAt);
+  const passProductId=draft ? draft.passProductId : (lic?.passProductId || '');
+  const creditAmount=draft && draft.creditAmount !== '' ? draft.creditAmount : '5';
+  const creditReason=draft ? draft.creditReason : '';
   return `<div class="admin-license-expand-inner" data-license-uid="${esc(uid)}">
     <div class="admin-license-expand-col admin-license-edit-panel">
       <div class="admin-license-expand-meta">
@@ -11135,7 +11180,7 @@ function adminCrmLicenseExpandInnerHtml(u, view){
           </label>
         </div>
         <div class="admin-license-expand-toolbar">
-          <input type="hidden" data-lic-pass-product value="${esc(lic?.passProductId || '')}">
+          <input type="hidden" data-lic-pass-product value="${esc(passProductId)}">
           <div class="admin-license-expand-actions">
             <button type="button" class="primary mini-btn" data-license-save="${esc(uid)}">저장</button>
             <button type="button" class="ghost mini-btn" data-license-member="${esc(uid)}">회원 상세</button>
@@ -11162,8 +11207,8 @@ function adminCrmLicenseExpandInnerHtml(u, view){
         <button type="button" class="secondary mini-btn danger-btn" data-license-credit-deduct="${esc(uid)}" data-amount="10">-10</button>
       </div>
       <div class="admin-crm-points-form">
-        <input type="number" data-lic-credit-amount min="1" step="1" value="5" aria-label="크레딧 수량">
-        <input type="text" data-lic-credit-reason placeholder="사유 (선택)" aria-label="사유">
+        <input type="number" data-lic-credit-amount min="1" step="1" value="${esc(creditAmount)}" aria-label="크레딧 수량">
+        <input type="text" data-lic-credit-reason placeholder="사유 (선택)" aria-label="사유" value="${esc(creditReason)}">
         <button type="button" class="secondary mini-btn" data-license-credit-grant="${esc(uid)}">지급</button>
         <button type="button" class="secondary mini-btn danger-btn" data-license-credit-deduct="${esc(uid)}">회수</button>
       </div>
@@ -11173,6 +11218,7 @@ function adminCrmLicenseExpandInnerHtml(u, view){
 function toggleAdminLicenseExpand(uid){
   if(!uid) return;
   try{ hideAdminFlash(); }catch(_){}
+  adminLicenseEditDraft = null;
   adminCrmLicenseOpen = adminCrmLicenseOpen===uid ? '' : uid;
   paintAdminCrmPagedList();
 }
@@ -11375,7 +11421,11 @@ function applyAdminCrmCheckEl(el){
   else adminCrmSelected.delete(uid);
   updateAdminCrmBulkbar();
 }
+function onAdminCrmListInput(e){
+  if(e.target?.closest?.('.admin-license-expand-inner')) captureAdminLicenseEditDraft();
+}
 function onAdminCrmListChange(e){
+  if(e.target?.closest?.('.admin-license-expand-inner')) captureAdminLicenseEditDraft();
   const check = e.target?.matches?.('[data-crm-check]') ? e.target : e.target?.closest?.('[data-crm-check]');
   if(!check) return;
   applyAdminCrmCheckEl(check);
@@ -11578,6 +11628,7 @@ async function saveAdminLicenseInline(uid, wrap){
       summary: `${prev?.plan||'-'} → ${savePlan}${passProductId ? ' · '+passProductId : ''}`
     });
     adminFlash(`${tr('saved')} · ${esc(uid)}`);
+    adminLicenseEditDraft = null;
     adminCrmLicenseOpen = uid;
     renderAdminUserTable({ keepOrder: true });
   }catch(e){

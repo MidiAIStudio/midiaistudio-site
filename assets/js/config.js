@@ -1,5 +1,5 @@
 window.MIDIAI_CONFIG = {
-  buildTag: "v132-welcome-pending",
+  buildTag: "v133-license-dropdown",
   seo: {
     // Paste Google Search Console HTML tag verification code value here
     googleSiteVerification: "",
