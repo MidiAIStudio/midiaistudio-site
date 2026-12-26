@@ -3608,6 +3608,8 @@ body.is-lifetime-owned .purchase-layout,
 .purchase-modal-rows dt{margin:0;color:var(--muted);font-size:12px;font-weight:700}
 .purchase-modal-rows dd{margin:0;color:#eef2ff;font-size:13px;font-weight:800;word-break:break-all}
 .purchase-modal-lead{margin:12px 0 0;color:#c9d4ee;font-size:13px;line-height:1.5}
+.purchase-studio-account-notice{margin:12px 0 0;color:#c9d4ee;font-size:13px;line-height:1.5}
+.purchase-studio-account-notice.is-blocked{color:#ffb4b4}
 .purchase-modal-paypal-pane{margin:16px 0 0;width:100%;min-width:0;display:block}
 .purchase-modal-paypal-slot,.purchase-modal-paypal-pane #purchasePayMount,.purchase-modal-paypal-pane #paypalButtons{width:100%;min-width:0;max-width:100%}
 .purchase-modal-paypal-pane iframe{max-width:100%}

@@ -48,6 +48,11 @@ import {
 } from './credit-catalog.js?v=purchase-cards-2';
 import { extractCreditBalance } from './credit-balance.js?v=credit-sot-1';
 import {
+  readStudioAccount,
+  studioAccountGate,
+  studioAccountMessage
+} from './purchase-account.js?v=studio-account-1';
+import {
   publicProductView,
   starterUnitFromProducts,
   localizePromo,
@@ -2523,11 +2528,28 @@ function ensurePurchaseModal(){
       if(!kakaoPayInFlight) closePurchaseConfirmModal();
     } else if(kind === 'login'){
       rememberPendingPurchase(selectedPurchaseId || 'CREDIT_30');
+      const gate = currentStudioAccountGate();
+      if(gate.required && gate.reason === 'mismatch'){
+        doLogout().then(()=>{
+          if(typeof topbarGoogleLogin === 'function') topbarGoogleLogin();
+        }).catch(console.error);
+        return;
+      }
       if(typeof topbarGoogleLogin === 'function') topbarGoogleLogin();
     } else if(kind === 'pay'){
       if(kakaoPayInFlight) return;
+      const authCheck = requirePurchaseAuth();
+      if(!authCheck.ok){
+        alert(authCheck.message);
+        return;
+      }
       window.midiaiKakaoPay && window.midiaiKakaoPay();
     } else if(kind === 'bank'){
+      const authCheck = requirePurchaseAuth();
+      if(!authCheck.ok){
+        alert(authCheck.message);
+        return;
+      }
       showPurchaseBankTransferView();
     } else if(kind === 'bank-back'){
       openPurchaseConfirmModal().catch(console.error);
@@ -2603,8 +2625,20 @@ async function openPurchaseConfirmModal(){
   wrap.setAttribute('aria-hidden', 'false');
   if(!currentUser){
     rememberPendingPurchase(pendingId);
+    const studioNote = studioAccountNoticeText();
     body.innerHTML = `<h3 id="purchaseModalTitle">${esc(modalTitle)}</h3>
-      <p class="purchase-modal-lead">${esc(pt.needLogin)}</p>
+      <p class="purchase-modal-lead">${esc(studioNote || pt.needLogin)}</p>
+      <div class="purchase-modal-actions">
+        <button type="button" class="ghost" data-purchase-modal="cancel">${esc(pt.cancel)}</button>
+        <button type="button" class="primary" data-purchase-modal="login">${esc(pt.googleLogin)}</button>
+      </div>`;
+    return;
+  }
+  const studioGate = currentStudioAccountGate();
+  if(studioGate.required && !studioGate.ok){
+    body.innerHTML = `<h3 id="purchaseModalTitle">${esc(modalTitle)}</h3>
+      <p class="purchase-modal-lead">${esc(studioAccountMessage(studioGate.reason, lang))}</p>
+      <p class="purchase-modal-lead">${esc(currentUser.email || currentUser.uid)}</p>
       <div class="purchase-modal-actions">
         <button type="button" class="ghost" data-purchase-modal="cancel">${esc(pt.cancel)}</button>
         <button type="button" class="primary" data-purchase-modal="login">${esc(pt.googleLogin)}</button>
@@ -2671,11 +2705,12 @@ async function openPurchaseConfirmModal(){
           [pt.payMethod, methodLabel],
           [pt.payAccount, email]
         ];
-  const lead = points
+  const studioNote = studioAccountNoticeText();
+  const lead = studioNote || (points
     ? pt.confirmLeadCredits(credits)
     : (pass
       ? (typeof pt.confirmLeadPass === 'function' ? pt.confirmLeadPass(days) : pt.confirmLeadLifetime)
-      : pt.confirmLeadLifetime);
+      : pt.confirmLeadLifetime));
   const payLabel = pt.payNow(priceText);
   const kakaoPayHtml = purchaseUsesKakao()
     ? `<button id="kakaoPayBtn" class="primary purchase-kakao-btn" type="button" data-purchase-modal="pay" data-pay-label="${esc(payLabel)}">
@@ -2781,6 +2816,11 @@ async function preparePaypalQuoteForModal(){
   const amountEl = document.querySelector('.purchase-modal-paypal-amount');
   if(!currentUser){
     if(statusEl) statusEl.textContent = pt.needLogin || '';
+    return;
+  }
+  const studioAuth = requirePurchaseAuth();
+  if(!studioAuth.ok){
+    if(statusEl) statusEl.textContent = studioAuth.message;
     return;
   }
   const pid = selectedPurchaseId || 'LIFETIME';
@@ -3072,6 +3112,11 @@ function showPurchaseBankTransferView(){
     openPurchaseConfirmModal().catch(console.error);
     return;
   }
+  const studioAuth = requirePurchaseAuth();
+  if(!studioAuth.ok){
+    openPurchaseConfirmModal().catch(console.error);
+    return;
+  }
   if(!bankTransferCanApplyNow()){
     openPurchaseConfirmModal().catch(console.error);
     return;
@@ -3267,6 +3312,12 @@ async function submitBankTransferRequest(){
     $('loginBtn')?.click();
     return;
   }
+  const studioAuth = requirePurchaseAuth();
+  if(!studioAuth.ok){
+    const msg = $('bankTransferFormMsg');
+    if(msg){ msg.textContent = studioAuth.message; msg.style.color = '#ff9aac'; }
+    return;
+  }
   if(bankTransferModalUid && currentUser.uid !== bankTransferModalUid){
     invalidateBankTransferModalOnAuth(currentUser);
     return;
@@ -3445,12 +3496,28 @@ function maskEmail(email){
   return `${name.slice(0, keep)}${'*'.repeat(Math.max(1, name.length - keep))}${domain}`;
 }
 
+function expectedStudioAccount(){
+  if(!isPurchasePage) return '';
+  return readStudioAccount(location.search);
+}
+function currentStudioAccountGate(){
+  return studioAccountGate(expectedStudioAccount(), currentUser?.uid || '');
+}
+function studioAccountNoticeText(){
+  const gate = currentStudioAccountGate();
+  if(!gate.required) return '';
+  return studioAccountMessage(gate.ok ? '' : gate.reason, lang);
+}
 function requirePurchaseAuth(){
   if(!auth || !currentUser || !currentUser.uid){
     return { ok:false, message: purchaseLocaleText().loginAlert || 'Google 로그인 후 결제해주세요.' };
   }
   if(!currentUser.email){
     return { ok:false, message: 'Google 계정 이메일을 확인할 수 없습니다. 다시 로그인해 주세요.' };
+  }
+  const gate = currentStudioAccountGate();
+  if(!gate.ok){
+    return { ok:false, message: studioAccountMessage(gate.reason, lang) };
   }
   return { ok:true };
 }
@@ -3782,18 +3849,40 @@ function updatePurchaseI18n(){
   applyPurchaseModeUi();
 }
 
+function updateStudioAccountNotice(){
+  if(!isPurchasePage) return;
+  let notice = $('purchaseStudioAccountNotice');
+  if(!expectedStudioAccount()){
+    if(notice) notice.hidden = true;
+    return;
+  }
+  if(!notice){
+    notice = document.createElement('p');
+    notice.id = 'purchaseStudioAccountNotice';
+    notice.className = 'purchase-studio-account-notice';
+    const hero = document.querySelector('.purchase-hero');
+    if(hero) hero.appendChild(notice);
+  }
+  const gate = currentStudioAccountGate();
+  notice.hidden = false;
+  notice.textContent = studioAccountMessage(gate.ok ? '' : gate.reason, lang);
+  notice.classList.toggle('is-blocked', !gate.ok);
+}
 function updatePurchaseAccountBox(){
+  updateStudioAccountNotice();
   const box = $('purchaseAccountBox');
   const text = $('purchaseAccountText');
   if(!box || !text) return;
   const t = purchaseLocaleText();
   if($('purchaseAccountTitle')) $('purchaseAccountTitle').textContent = t.accountTitle;
+  const studioNote = studioAccountNoticeText();
   if(currentUser){
     box.classList.add('is-signed-in');
     text.innerHTML = t.signedIn(esc(currentUser.email || currentUser.uid));
+    if(studioNote) text.innerHTML += `<br>${esc(studioNote)}`;
   } else {
     box.classList.remove('is-signed-in');
-    text.textContent = t.signedOut;
+    text.textContent = studioNote || t.signedOut;
   }
   updatePurchaseReviewPanel();
 }
@@ -17344,7 +17433,8 @@ function initPayPal(){
     $('paypalButtons').innerHTML='';
     window.paypal.Buttons({
       onClick:()=>{
-        if(!currentUser){ alert(purchaseLocaleText().loginAlert); return false; }
+        const authCheck = requirePurchaseAuth();
+        if(!authCheck.ok){ alert(authCheck.message); return false; }
         if(currentLicenseLifetime && !isPointCheckout()){
           applyPurchaseLifetimeGate();
           alert(purchaseLocaleText().alreadyOwned || '이미 Lifetime 라이선스를 보유하고 있습니다.');
@@ -17354,6 +17444,11 @@ function initPayPal(){
         return true;
       },
       createOrder: async()=>{
+        const authCheck = requirePurchaseAuth();
+        if(!authCheck.ok){
+          alert(authCheck.message);
+          throw new Error(authCheck.message);
+        }
         if(!isPointCheckout() && !isSelling(getDefaultProduct())){
           const msg = lang==='en' ? 'Temporarily unavailable' : '일시 판매중지된 상품입니다.';
           paypalStatus(msg, 'err');
@@ -17385,6 +17480,11 @@ function initPayPal(){
         }
       },
       onApprove: async(data)=>{
+        const authCheck = requirePurchaseAuth();
+        if(!authCheck.ok){
+          alert(authCheck.message);
+          throw new Error(authCheck.message);
+        }
         if(isPointCheckout()){
           const pack = selectedPointPack();
           const pt = pointCopy();
