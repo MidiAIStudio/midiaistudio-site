@@ -69,11 +69,29 @@ function cors(req, res, methods = 'POST, OPTIONS') {
   return false;
 }
 
-async function requireUser(req) {
+async function verifyBearer(req) {
   const auth = req.headers.authorization || '';
   const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
   if (!token) throw Object.assign(new Error('Google 로그인이 필요합니다.'), { status: 401 });
   return admin.auth().verifyIdToken(token);
+}
+
+async function requireUser(req) {
+  const user = await verifyBearer(req);
+  if (user.studioCheckout) {
+    throw Object.assign(new Error('결제 세션 권한으로는 이 작업을 할 수 없습니다.'), {
+      status: 403,
+      code: 'CHECKOUT_SCOPE'
+    });
+  }
+  return user;
+}
+
+async function requireCheckoutUser(req) {
+  const user = await verifyBearer(req);
+  if (!user.studioCheckout) return user;
+  await studioCheckoutHandlers.assertCheckoutSession(user, req.body || {});
+  return user;
 }
 
 async function requireAdmin(req) {
@@ -601,7 +619,7 @@ exports.checkPurchaseEligibility = dualRegionHttps(async (req, res) => {
   if (cors(req, res)) return;
   if (req.method !== 'POST') return res.status(405).json({ ok: false, message: 'POST only' });
   try {
-    const user = await requireUser(req);
+    const user = await requireCheckoutUser(req);
     if (!user.uid) {
       return res.status(401).json({ ok: false, message: '로그인이 만료되었습니다. 다시 로그인해 주세요.' });
     }
@@ -700,7 +718,7 @@ exports.createPurchaseQuote = dualRegionHttps(async (req, res) => {
   if (cors(req, res)) return;
   if (req.method !== 'POST') return res.status(405).json({ ok: false, message: 'POST only' });
   try {
-    const user = await requireUser(req);
+    const user = await requireCheckoutUser(req);
     const productKey = String((req.body || {}).productId || 'LIFETIME');
     const pid = catalogEngine.normalizeProductId(productKey);
     if (!catalogEngine.isLicenseProductId(pid)) {
@@ -786,18 +804,36 @@ exports.createPurchaseQuote = dualRegionHttps(async (req, res) => {
   }
 });
 
+const studioCheckout = require('./studioCheckout');
+const studioCheckoutHandlers = studioCheckout.createHandlers({ db, admin, cors, requireUser });
+exports.createStudioCheckoutSession = dualRegionHttps(studioCheckoutHandlers.createStudioCheckoutSession);
+exports.redeemStudioCheckoutSession = dualRegionHttps(studioCheckoutHandlers.redeemStudioCheckoutSession);
+exports.getStudioCheckoutSession = dualRegionHttps(studioCheckoutHandlers.getStudioCheckoutSession);
+
+async function closeCheckoutIfPaid(user, body, paymentRef, kind, productId) {
+  const sessionId = String((body && body.sessionId) || user?.studioCheckout || '').trim();
+  if (!sessionId || !paymentRef) return;
+  await studioCheckoutHandlers.markStudioCheckoutPaid({
+    uid: user.uid,
+    sessionId,
+    productId,
+    paymentRef,
+    kind
+  });
+}
 const creditPurchase = require('./creditPurchase');
 const creditHandlers = creditPurchase.createHandlers({
   db,
   admin,
   cors,
-  requireUser,
+  requireUser: requireCheckoutUser,
   loadRegionCharge,
   fetchPortOnePayment,
   parsePortOneCustomData,
   normalizeCurrency,
   catalogEngine,
-  userNotify
+  userNotify,
+  markCheckoutPaid: studioCheckoutHandlers.markStudioCheckoutPaid
 });
 exports.createCreditPurchaseQuote = dualRegionHttps(creditHandlers.createCreditPurchaseQuote);
 exports.creditPortOnePurchase = dualRegionHttps(creditHandlers.creditPortOnePurchase);
@@ -954,7 +990,7 @@ exports.releasePurchaseLock = dualRegionHttps(async (req, res) => {
   if (cors(req, res)) return;
   if (req.method !== 'POST') return res.status(405).json({ ok: false, message: 'POST only' });
   try {
-    const user = await requireUser(req);
+    const user = await requireCheckoutUser(req);
     const { paymentId } = req.body || {};
     await releasePurchaseLock(user.uid, paymentId || null, 'released');
     return res.json({ ok: true });
@@ -968,7 +1004,7 @@ exports.createPayPalOrder = dualRegionHttps(async (req, res) => {
   if (cors(req, res)) return;
   if (req.method !== 'POST') return res.status(405).json({ ok: false, message: 'POST only' });
   try {
-    const user = await requireUser(req);
+    const user = await requireCheckoutUser(req);
     const body = req.body || {};
     const quoteId = String(body.quoteId || '').trim();
     const requestedPid = catalogEngine.normalizeProductId(body.productId || '');
@@ -1095,7 +1131,7 @@ exports.capturePayPalOrder = dualRegionHttps(async (req, res) => {
   if (cors(req, res)) return;
   if (req.method !== 'POST') return res.status(405).json({ ok: false, message: 'POST only' });
   try {
-    const user = await requireUser(req);
+    const user = await requireCheckoutUser(req);
     const { orderId } = req.body || {};
     if (!orderId) return res.status(400).json({ ok: false, message: 'orderId가 없습니다.' });
     const accessToken = await paypalAccessToken();
@@ -1109,6 +1145,9 @@ exports.capturePayPalOrder = dualRegionHttps(async (req, res) => {
     const orderDoc = orderQuery.docs[0];
     const existing = orderDoc.data();
     if (existing.status === 'completed') {
+      const donePid = catalogEngine.normalizeProductId(existing.productCanonicalId || existing.productId || '');
+      const doneKind = existing.productType === 'credit_pack' || existing.plan === 'credits' ? 'credits' : 'license';
+      await closeCheckoutIfPaid(user, req.body || {}, orderId, doneKind, donePid);
       return res.json({ ok: true, alreadyCompleted: true });
     }
 
@@ -1238,6 +1277,7 @@ exports.capturePayPalOrder = dualRegionHttps(async (req, res) => {
           paypalCaptureId: capture.id || ''
         }, { merge: true });
       }
+      await closeCheckoutIfPaid(user, req.body || {}, orderId, 'credits', pid);
       return res.json({
         ok: true,
         orderId,
@@ -1318,6 +1358,7 @@ exports.capturePayPalOrder = dualRegionHttps(async (req, res) => {
     }
     await batch.commit();
 
+    await closeCheckoutIfPaid(user, req.body || {}, orderId, 'license', catalogEngine.normalizeProductId(existing.productCanonicalId || existing.productId || ''));
     return res.json({ ok: true, orderId, captureId: capture.id || '', licenseGranted: true });
   } catch (err) {
     console.error('capturePayPalOrder', err);
@@ -1370,7 +1411,7 @@ exports.verifyPortOnePaymentAndIssueLicense = dualRegionHttps(async (req, res) =
   if (req.method !== 'POST') return res.status(405).json({ ok: false, message: 'POST only' });
   let authUid = '';
   try {
-    const user = await requireUser(req);
+    const user = await requireCheckoutUser(req);
     authUid = user.uid || '';
     if (!user.uid) {
       return res.status(401).json({ ok: false, message: '로그인이 만료되었습니다. 다시 로그인해 주세요.' });
@@ -1432,6 +1473,7 @@ exports.verifyPortOnePaymentAndIssueLicense = dualRegionHttps(async (req, res) =
         existing.licenseIssued === true
       ) {
         await releasePurchaseLock(user.uid, paymentId, 'completed').catch(() => {});
+        await closeCheckoutIfPaid(user, req.body || {}, paymentId, 'license', existing.productCanonicalId || existing.productId || '');
         return res.json({
           ok: true,
           alreadyCompleted: true,
@@ -1833,6 +1875,7 @@ exports.verifyPortOnePaymentAndIssueLicense = dualRegionHttps(async (req, res) =
       }
     }
 
+    await closeCheckoutIfPaid(user, req.body || {}, paymentId, 'license', canonicalPid);
     return res.json({
       ok: true,
       paymentId,

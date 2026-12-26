@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>MidiAI Studio 결제</title>
+  <link rel="stylesheet" href="./assets/css/studio-checkout.css">
+</head>
+<body>
+  <main class="checkout">
+    <p class="eyebrow">MidiAI Studio</p>
+    <h1 id="title">결제</h1>
+    <p id="status" class="status">주문 정보를 확인하고 있습니다.</p>
+    <section id="order" hidden>
+      <p id="productName" class="product"></p>
+      <p id="productMeta" class="meta"></p>
+      <p id="amount" class="amount"></p>
+      <button id="payBtn" type="button">카카오페이로 결제하기</button>
+      <div id="paypalButtons" class="paypal" hidden></div>
+    </section>
+  </main>
+  <script>window.MIDIAI_BASE_PATH = './';</script>
+  <script type="module" src="./assets/js/config.js?v=studio-checkout-1"></script>
+  <script type="module" src="./assets/js/studio-checkout.js?v=studio-checkout-1"></script>
+</body>
+</html>

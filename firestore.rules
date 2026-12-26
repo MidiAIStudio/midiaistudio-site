@@ -184,6 +184,9 @@ service cloud.firestore {
         || (signedIn() && resource.data.uid == request.auth.uid);
       allow write: if false;
     }
+    match /fullExportRightsV2/{rightId} {
+      allow read, write: if false;
+    }
 
     // Bulk mail/credit idempotency — Cloud Functions (Admin SDK) only.
     match /adminBulkOperations/{opId} {
@@ -285,6 +288,9 @@ service cloud.firestore {
       allow create, update, delete: if isAdmin();
     }
     match /purchaseQuotes/{quoteId} {
+      allow read, write: if false;
+    }
+    match /studioCheckoutSessions/{sessionId} {
       allow read, write: if false;
     }
 

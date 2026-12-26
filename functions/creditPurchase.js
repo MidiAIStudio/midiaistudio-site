@@ -174,7 +174,8 @@ function createHandlers({
   parsePortOneCustomData,
   normalizeCurrency,
   catalogEngine,
-  userNotify
+  userNotify,
+  markCheckoutPaid
 }) {
   const FieldValue = admin.firestore.FieldValue;
 
@@ -471,6 +472,16 @@ function createHandlers({
         } catch (fcmErr) {
           console.warn('credit grant fcm', fcmErr && fcmErr.message);
         }
+      }
+
+      if (typeof markCheckoutPaid === 'function' && body.sessionId) {
+        await markCheckoutPaid({
+          uid: user.uid,
+          sessionId: body.sessionId,
+          productId: pid,
+          paymentRef: paymentId,
+          kind: 'credits'
+        });
       }
 
       return res.json({

@@ -1,0 +1,31 @@
+:root { color-scheme: dark; }
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: #10131a;
+  color: #f4f6fb;
+  font-family: "Segoe UI", "Noto Sans KR", sans-serif;
+}
+.checkout {
+  max-width: 420px;
+  margin: 0 auto;
+  padding: 28px 20px 40px;
+}
+.eyebrow { color: #9aa3b5; margin: 0 0 8px; }
+h1 { font-size: 22px; margin: 0 0 12px; }
+.status, .meta { color: #c5cde0; line-height: 1.5; }
+.product { font-size: 18px; font-weight: 700; margin: 16px 0 6px; }
+.amount { font-size: 28px; font-weight: 800; margin: 12px 0 20px; }
+button {
+  width: 100%;
+  min-height: 48px;
+  border: 0;
+  border-radius: 10px;
+  background: #fee500;
+  color: #191919;
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+}
+button:disabled { opacity: 0.45; cursor: default; }
+.paypal { margin-top: 12px; }

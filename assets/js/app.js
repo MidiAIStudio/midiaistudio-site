@@ -904,6 +904,8 @@ function tr(k){
     credit_ledger_purchase:'크레딧 구매', credit_ledger_grant:'관리자 크레딧 지급',
     credit_ledger_deduct:'관리자 크레딧 회수', credit_ledger_conversion:'AI 변환',
     credit_ledger_welcome:'신규 가입 혜택',
+    credit_ledger_full_export:'전곡 내보내기',
+    credit_ledger_full_export_refund:'전곡 내보내기 실패 반환',
     admin_nav_welcome_benefit:'신규 가입 혜택',
     admin_welcome_title:'신규 가입 혜택',
     admin_welcome_desc:'물리 기기(HWID)당 1회 Full 기간제 이용권을 자동 지급하고, 선택적으로 환영 메일을 보냅니다.',
@@ -941,6 +943,8 @@ function tr(k){
     credit_ledger_purchase:'Credit purchase', credit_ledger_grant:'Admin credit grant',
     credit_ledger_deduct:'Admin credit recovery', credit_ledger_conversion:'AI conversion',
     credit_ledger_welcome:'Welcome benefit',
+    credit_ledger_full_export:'Full-song export',
+    credit_ledger_full_export_refund:'Full-export refund',
     admin_nav_welcome_benefit:'Welcome Benefit',
     admin_welcome_title:'Welcome Benefit',
     admin_welcome_desc:'Automatically grant a Full time-limited pass once per physical device (HWID), with an optional welcome email.',
@@ -978,6 +982,8 @@ function tr(k){
     credit_ledger_purchase:'クレジット購入', credit_ledger_grant:'管理者による付与',
     credit_ledger_deduct:'管理者による回収', credit_ledger_conversion:'AI変換',
     credit_ledger_welcome:'新規登録特典',
+    credit_ledger_full_export:'全曲書き出し',
+    credit_ledger_full_export_refund:'全曲書き出しの返還',
     admin_nav_welcome_benefit:'新規登録特典',
     admin_welcome_title:'新規登録特典',
     admin_welcome_desc:'物理デバイス(HWID)ごとにFull期間パスを1回自動付与し、任意で歓迎メールを送ります。',
@@ -4714,11 +4720,15 @@ function creditBalanceText(balance){
 function creditLedgerTitle(item){
   const type = String(item?.type || '').toLowerCase();
   const title = sanitizeCreditDisplayTitle(item?.displayTitle || '');
-  if(type === 'refund') return tr('credit_ledger_refund');
+  if(type === 'refund') {
+    if(String(item?.conversionType || '') === 'full_song_export') return title || tr('credit_ledger_full_export_refund');
+    return tr('credit_ledger_refund');
+  }
   if(type === 'welcome_signup') return title || tr('credit_ledger_welcome');
   if(type === 'admin_grant' || type === 'admin_bulk_credit') return title || tr('credit_ledger_grant');
   if(type === 'admin_deduct' || type === 'admin_bulk_deduct') return title || tr('credit_ledger_deduct');
   if(type === 'purchase') return title || tr('credit_ledger_purchase');
+  if(type === 'full_export') return title || tr('credit_ledger_full_export');
   return title || tr('credit_ledger_conversion');
 }
 

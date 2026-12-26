@@ -189,12 +189,18 @@ function ledgerActivityTitle(item, lang) {
     .replace(/\b(jobId|paymentId|uid)\s*[:=]\s*\S+/ig, '')
     .trim();
   if (type === 'purchase_cancel_reclaim') return accountUi(lang, '결제 취소 회수', 'Payment reclaim', '支払い回収');
-  if (type === 'refund') return accountUi(lang, '크레딧 반환', 'Credit return', 'クレジット返還');
+  if (type === 'refund') {
+    if (String(item?.conversionType || '') === 'full_song_export') {
+      return title || accountUi(lang, '전곡 내보내기 실패 반환', 'Full-export refund', '全曲書き出しの返還');
+    }
+    return accountUi(lang, '크레딧 반환', 'Credit return', 'クレジット返還');
+  }
   if (type === 'welcome_signup') return title || accountUi(lang, '이벤트 지급', 'Event grant', 'イベント付与');
   if (type === 'admin_grant' || type === 'admin_bulk_credit') return title || accountUi(lang, '관리자 지급', 'Admin grant', '管理者付与');
   if (type === 'admin_deduct' || type === 'admin_bulk_deduct') return title || accountUi(lang, '관리자 회수', 'Admin reclaim', '管理者回収');
   if (type === 'purchase') return title || accountUi(lang, '크레딧 충전', 'Credit purchase', 'クレジット購入');
   if (type === 'conversion') return title || accountUi(lang, 'AI 변환', 'AI conversion', 'AI変換');
+  if (type === 'full_export') return title || accountUi(lang, '전곡 내보내기', 'Full-song export', '全曲書き出し');
   return title || accountUi(lang, '크레딧 거래', 'Credit activity', 'クレジット取引');
 }
 

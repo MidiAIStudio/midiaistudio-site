@@ -284,17 +284,22 @@ function creditKindLabel(type) {
   if (t === 'admin_deduct' || t === 'admin_bulk_deduct') return '회수';
   if (t === 'refund') return '반환';
   if (t === 'conversion') return '사용';
+  if (t === 'full_export') return '전곡 내보내기';
   return '기타';
 }
 
 function creditLedgerTitle(row) {
   const type = String(row?.type || '').toLowerCase();
   const title = sanitizeCreditTitle(row?.displayTitle || '');
-  if (type === 'refund') return '변환 실패 반환';
+  if (type === 'refund') {
+    if (String(row?.conversionType || '') === 'full_song_export') return title || '전곡 내보내기 실패 반환';
+    return '변환 실패 반환';
+  }
   if (type === 'welcome_signup') return title || '신규 가입 혜택';
   if (type === 'admin_grant' || type === 'admin_bulk_credit') return title || '관리자 크레딧 지급';
   if (type === 'admin_deduct' || type === 'admin_bulk_deduct') return title || '관리자 크레딧 회수';
   if (type === 'purchase') return title || '크레딧 구매';
+  if (type === 'full_export') return title || '전곡 내보내기';
   return title || 'AI 변환';
 }
 
@@ -335,7 +340,8 @@ function mapCreditLedgerApiRow(row) {
     adminUid: row?.adminUid,
     productId: row?.productId,
     paymentId: row?.paymentId,
-    jobId: row?.jobId
+    jobId: row?.jobId,
+    conversionType: row?.conversionType
   }, 'creditLedgerV2');
 }
 
